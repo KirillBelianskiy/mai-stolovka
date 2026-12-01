@@ -23,9 +23,9 @@ class StockLookup(BaseModel):
     item_ids: list[UUID] = Field(min_length=1, max_length=100)
 
 
-async def require_admin(claims: Claims) -> AccessClaims:
-    if claims.role != "ADMIN":
-        raise HTTPException(403, "Administrator role required")
+async def require_inventory_staff(claims: Claims) -> AccessClaims:
+    if claims.role not in {"ADMIN", "CASHIER"}:
+        raise HTTPException(403, "Inventory staff role required")
     return claims
 
 
@@ -33,7 +33,7 @@ async def require_admin(claims: Claims) -> AccessClaims:
 async def set_stock(
     item_id: UUID,
     body: StockCount,
-    admin: Annotated[AccessClaims, Depends(require_admin)],
+    staff: Annotated[AccessClaims, Depends(require_inventory_staff)],
     db: Session,
     request: Request,
 ) -> StockCount:

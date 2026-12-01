@@ -7,15 +7,20 @@ import {
   ChefHat,
   LogOut,
   RefreshCw,
-  ClipboardList,
+  BookOpen,
+  Clock,
+  UserRound,
+  Search,
+  X,
+  Send,
   PackageCheck,
-  Settings,
-  Ticket,
+
+
 } from "lucide-react";
 import {
   useCallback,
   useEffect,
-  useMemo,
+
   useRef,
   useState,
   type FormEvent,
@@ -39,6 +44,8 @@ import {
   type UserProfile,
 } from "../lib/kitchen";
 import { createQueueRefresh, startKitchenRealtime } from "../lib/realtime";
+
+import "./pickup.css";
 
 const SESSION_KEY = "mai-food-kitchen-session";
 const STATUS_LABELS: Record<OrderStatus, string> = {
@@ -191,9 +198,16 @@ export default function Home() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const [activeView, setActiveView] = useState<
-    "queue" | "kitchen" | "pickup" | "admin"
-  >("queue");
+  const [section, setSection] = useState<"pickup" | "menu" | "intervals">("pickup");
+  const [lastCatalogSection, setLastCatalogSection] = useState<"menu" | "intervals" | null>(null);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [fresh, setFresh] = useState(false);
+  const [live, setLive] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const profile = useRef<HTMLDialogElement>(null);
+  const swipe = useRef<{x:number; y:number} | null>(null);
+  const tiles = useRef(new Map<string, HTMLButtonElement>());
 
   const signOut = useCallback((reason = "") => {
     activeToken.current = null;
@@ -208,6 +222,13 @@ export default function Home() {
     setLastUpdated(null);
     setNotice("");
     setOrders([]);
+    setFresh(false);
+    setLive(false);
+    setSection("pickup");
+    setLastCatalogSection(null);
+    setQuery("");
+    setFilter("all");
+    setProfileOpen(false);
     setSelected(null);
     setError(reason);
   }, []);
@@ -237,10 +258,12 @@ export default function Home() {
         );
         if (!isCurrent()) return;
         setOrders(result.items);
+        setFresh(true);
         setTotal(result.total);
         setLastUpdated(new Date());
       } catch (caught) {
         if (!isCurrent()) return;
+        setFresh(false);
         if (caught instanceof ApiError && caught.status === 401) {
           signOut("Срок входа истёк. Войдите снова, чтобы продолжить работу.");
         } else if (caught instanceof ApiError && caught.status === 403) {
@@ -316,6 +339,7 @@ export default function Home() {
     queueRefresh.current = refresh;
     const stopRealtime = startKitchenRealtime({
       token: session.token,
+      onConnectionChange: setLive,
       refresh: (quiet) => void refresh.request(quiet),
       onUnauthorized: (code) => {
         if (activeToken.current !== session.token) return;
@@ -334,16 +358,8 @@ export default function Home() {
     };
   }, [session, fetchQueue, signOut]);
 
-  const grouped = useMemo(
-    () => ({
-      active: orders.filter((order) => order.status !== "READY"),
-      ready: orders.filter((order) => order.status === "READY"),
-    }),
-    [orders],
-  );
-
   async function updateStatus(order: Order, status: OrderStatus) {
-    if (!session || mutation.current) return;
+    if (!session || !fresh || mutation.current) return;
     const operation = Symbol("staff-order-action");
     mutation.current = operation;
     const token = session.token;
@@ -372,7 +388,9 @@ export default function Home() {
           "Заказ уже изменился. Очередь обновлена — проверьте текущий статус и повторите действие.",
         );
       } else {
-        setError(messageFor(caught));
+        setFresh(false);
+        setNotice(messageFor(caught));
+        await queueRefresh.current?.request(true);
       }
     } finally {
       if (mutation.current === operation) mutation.current = null;
@@ -381,7 +399,7 @@ export default function Home() {
   }
 
   async function cancelOrder(order: Order) {
-    if (!session || mutation.current) return;
+    if (!session || !fresh || mutation.current) return;
     const operation = Symbol("staff-order-action");
     mutation.current = operation;
     const token = session.token;
@@ -408,7 +426,9 @@ export default function Home() {
           "Статус заказа изменился. Очередь обновлена — проверьте заказ перед повтором.",
         );
       } else {
-        setError(messageFor(caught));
+        setFresh(false);
+        setNotice(messageFor(caught));
+        await queueRefresh.current?.request(true);
       }
     } finally {
       if (mutation.current === operation) mutation.current = null;
@@ -418,7 +438,7 @@ export default function Home() {
 
   function login(newSession: StaffSession) {
     activeToken.current = newSession.token;
-    setActiveView("queue");
+    setSection("pickup");
     setError("");
     setNotice("");
     setSession(newSession);
@@ -433,314 +453,108 @@ export default function Home() {
   }
   if (!session) return <LoginPanel message={error} onLogin={login} />;
 
-  const isCook = session.user.role === "COOK";
-  const isCashier = session.user.role === "CASHIER";
-  const isAdmin = session.user.role === "ADMIN";
-  const shown =
-    activeView === "pickup" || isCashier
-      ? grouped.ready
-      : activeView === "kitchen" || isCook
-        ? grouped.active
-        : orders;
-  const focused = shown.find((order) => order.id === selected?.id) ?? shown[0];
-  const action = focused ? nextStatus(focused, session.user.role) : null;
-  const heading =
-    activeView === "admin"
-      ? "Меню и расписание"
-      : activeView === "pickup" || isCashier
-        ? "Проверка и выдача"
-        : activeView === "kitchen" || isCook
-          ? "Приготовление заказа"
-          : "Заказы на сегодня";
-
+  const role = session.user.role;
+  const destinations = [
+    { id: "pickup", label: "Выдача", icon: PackageCheck },
+    { id: "menu", label: "Меню", icon: BookOpen },
+    { id: "intervals", label: "Интервалы", icon: Clock },
+  ] as const;
+  type Section = typeof destinations[number]["id"];
+  const allowed = (id: Section) => id === "pickup" || role === "ADMIN" || (id === "menu" && role === "CASHIER");
+  function navigate(id: Section) {
+    if (!allowed(id)) return;
+    setSection(id);
+    if (id !== "pickup") setLastCatalogSection(id);
+  }
+  const shown = orders.filter(order =>
+    (filter === "all" || (filter === "ready" ? order.status === "READY" : order.status !== "READY")) &&
+    order.order_number.toLowerCase().includes(query.trim().toLowerCase()));
+  const focused = orders.find(order => order.id === selected?.id);
+  const action = focused && nextStatus(focused, role);
+  function closeTicket() {
+    if (selected) tiles.current.get(selected.id)?.focus();
+    setSelected(null);
+  }
   return (
-    <main className="kitchen-shell">
-      <aside className="staff-sidebar">
-        <div className="staff-brand">
-          <Wing />
-          <strong>МАИ еда</strong>
-          <span>
-            СТОЛОВАЯ МАИ
-            <br />
-            РАБОЧЕЕ МЕСТО
-          </span>
+    <main className="counter" onTouchStart={event => {
+      const target = event.target as Element;
+      swipe.current = event.touches.length === 1 && (target.closest(".counter-tabs") || !target.closest("button,input,select,textarea,a,[data-no-swipe],dialog,form,[draggable=true]"))
+        ? {x:event.touches[0].clientX,y:event.touches[0].clientY} : null;
+    }} onTouchCancel={() => { swipe.current=null; }} onTouchEnd={event => {
+      const start=swipe.current; swipe.current=null;
+      if (!start || event.touches.length) return;
+      const dx=event.changedTouches[0].clientX-start.x, dy=event.changedTouches[0].clientY-start.y;
+      if (Math.abs(dx)<65 || Math.abs(dx)<2*Math.abs(dy)) return;
+      const tabs=destinations.filter(tab=>allowed(tab.id));
+      const next=tabs[tabs.findIndex(tab=>tab.id===section)+(dx<0?1:-1)];
+      if (next) navigate(next.id);
+    }}>
+      <header className="counter-brand"><b><Send size={22}/> МАИ.Еда</b><span>Ледокол</span>
+        <small role="status">{!fresh ? (lastUpdated ? "Данные устарели" : "Подключение…") : live ? "На связи" : "Восстанавливаем связь"}</small>
+        <button aria-label="Профиль сотрудника" aria-expanded={profileOpen} onClick={()=>{setProfileOpen(true);profile.current?.showModal();}}><UserRound size={20}/></button>
+      </header>
+      <dialog ref={profile} className="counter-profile" onClose={()=>setProfileOpen(false)} aria-labelledby="profile-title">
+        <button aria-label="Закрыть профиль" onClick={()=>profile.current?.close()}><X/></button>
+        <h2 id="profile-title">{session.user.full_name}</h2><p>{ROLE_LABELS[role]}</p>
+        <p>{role==="COOK" ? "Приготовление заказов" : role==="CASHIER" ? "Выдача заказов, остатки и фотографии блюд" : "Заказы, меню и интервалы выдачи"}</p>
+        <button onClick={()=>signOut()}><LogOut size={16}/> Выйти</button>
+      </dialog>
+      <nav className="counter-tabs" aria-label="Разделы рабочего места">
+        {destinations.map(({id,label,icon:Icon})=><button key={id} disabled={!allowed(id)} aria-current={section===id?"page":undefined} onClick={()=>navigate(id)}><Icon size={19}/>{label}</button>)}
+      </nav>
+      {lastCatalogSection && <div hidden={section==="pickup"}><AdminPanel section={lastCatalogSection} session={session} onUnauthorized={handleAdminUnauthorized}/></div>}
+      <section hidden={section!=="pickup"}>
+        <div className="counter-tools"><div><h1>{role==="COOK" ? "Заказы в работе" : role==="CASHIER" ? "Готовы к выдаче" : "Заказы"}</h1>
+          <span>{lastUpdated ? "Обновлено в "+formatTime(lastUpdated.toISOString())+" МСК" : "Время московское"}</span></div>
+          {role==="ADMIN" && <select aria-label="Показать заказы" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Все заказы</option><option value="active">В работе</option><option value="ready">Готовы к выдаче</option></select>}
+          <label><Search size={16}/><input type="search" aria-label="Поиск по номеру заказа" placeholder="Номер заказа" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+          <button disabled={loading} aria-label="Обновить очередь" onClick={()=>void queueRefresh.current?.request()}><RefreshCw size={17}/></button>
         </div>
-        <nav aria-label="Разделы рабочего места">
-          {isAdmin && (
-            <button
-              aria-current={activeView === "queue" ? "page" : undefined}
-              onClick={() => setActiveView("queue")}
-            >
-              <Ticket size={21} />
-              Заказы
-            </button>
-          )}
-          {!isCashier && (
-            <button
-              aria-current={
-                activeView === "kitchen" || isCook ? "page" : undefined
-              }
-              onClick={() => setActiveView("kitchen")}
-            >
-              <ChefHat size={21} />
-              Кухня
-            </button>
-          )}
-          {!isCook && (
-            <button
-              aria-current={
-                activeView === "pickup" || isCashier ? "page" : undefined
-              }
-              onClick={() => setActiveView("pickup")}
-            >
-              <PackageCheck size={21} />
-              Выдача
-            </button>
-          )}
-          {isAdmin && (
-            <button
-              aria-current={activeView === "admin" ? "page" : undefined}
-              onClick={() => setActiveView("admin")}
-            >
-              <Settings size={21} />
-              Меню и слоты
-            </button>
-          )}
-        </nav>
-        <svg
-          className="sidebar-aircraft"
-          viewBox="0 0 140 120"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M8 84L130 20L96 92L40 114L8 84ZM40 114L48 62"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          />
-        </svg>
-        <div className="staff-account">
-          <strong>{session.user.full_name}</strong>
-          <span>{ROLE_LABELS[session.user.role]}</span>
-          <button onClick={() => signOut()}>
-            <LogOut size={16} />
-            Выйти
-          </button>
+        {error && <div className="counter-warning" role="alert"><AlertCircle size={18}/>{error}<button onClick={()=>void queueRefresh.current?.request()}>Повторить</button></div>}
+        {notice && <p className="counter-notice" role="status">{notice}</p>}
+        <div className="pickup-layout" data-detail={Boolean(selected)}>
+          <section className="pickup-board" aria-label="Очередь заказов">
+            {shown.map(order=><button className="pickup-tile" key={order.id} ref={node=>{if(node) tiles.current.set(order.id,node);else tiles.current.delete(order.id);}} aria-pressed={selected?.id===order.id} onClick={()=>setSelected(order)}>
+              <OrderArt status={order.status}/><strong>{order.order_number}</strong><div><span>{STATUS_LABELS[order.status]}</span><time>{formatTime(order.slot_start_time,true)}–{formatTime(order.slot_end_time)}</time></div>
+            </button>)}
+            {!shown.length && <p role="status">{error ? "Очередь недоступна" : !lastUpdated || loading ? "Загружаем очередь…" : query ? "Заказ с таким номером не найден." : "Нет заказов в этом разделе."}</p>}
+            {total>orders.length && <p>Показано {orders.length} из {total} заказов.</p>}
+          </section>
+          {selected && <section className="pickup-detail" aria-label="Рабочая карточка">
+            <header><b>Состав заказа</b><button aria-label="Закрыть заказ" onClick={closeTicket}><X size={18}/></button></header>
+            {focused ? <>
+              <OrderArt status={focused.status}/><span>{STATUS_LABELS[focused.status]}</span><h2>{focused.order_number}</h2>
+              <p>{formatTime(focused.slot_start_time,true)}–{formatTime(focused.slot_end_time)} МСК</p>
+              <ul>{focused.items.map(item=><li key={item.id}><DishThumb key={item.menu_item_id} id={item.menu_item_id} token={session.token}/><b>{item.name_at_moment}</b><small>{item.quantity} ×</small><strong>{formatMoney(item.price_at_moment*item.quantity)}</strong></li>)}</ul>
+              <p>{focused.payment_status==="DEMO_PAID" ? "Оплачено с демонстрационного баланса" : focused.payment_status==="DEMO_REFUNDED" ? "Демонстрационные средства возвращены" : focused.payment_status==="NOT_REQUIRED" ? "Оплата не требуется" : "Данные об оплате не получены"}</p>
+              <footer><div>Итого <strong>{formatMoney(focused.total_amount)}</strong></div>
+              {action && <button className="counter-primary" disabled={!fresh||busyId!==null} onClick={()=>void updateStatus(focused,action)}><Check size={18}/>{busyId===focused.id?"Сохраняем…":action==="PREPARING"?"Начать приготовление":action==="READY"?"Отметить готовым":"Подтвердить выдачу"}</button>}
+              {canCancel(focused,role)&&<button disabled={!fresh||busyId!==null} onClick={()=>setCancelCandidate(focused)}>Отменить заказ</button>}</footer>
+            </> : <><h2>{selected.order_number}</h2><p>Заказ больше не находится в этой очереди.</p><button onClick={closeTicket}>Вернуться к заказам</button></>}
+          </section>}
         </div>
-      </aside>
-      <div className="staff-content">
-        <header className="workspace-heading">
-          <div>
-            <h1>{heading}</h1>
-            <p>Столовая МАИ · {ROLE_LABELS[session.user.role]}</p>
-          </div>
-          <div className="workspace-clock">
-            {lastUpdated ? formatTime(lastUpdated.toISOString()) : "—"} / МСК
-            <button
-              className="text-button"
-              disabled={loading}
-              onClick={() => void queueRefresh.current?.request()}
-              aria-label="Обновить очередь"
-            >
-              <RefreshCw size={16} className={loading ? "spin" : ""} />
-            </button>
-          </div>
-        </header>
-        {isAdmin && activeView === "admin" ? (
-          <AdminPanel
-            onUnauthorized={handleAdminUnauthorized}
-            session={session}
-          />
-        ) : (
-          <>
-            {error && (
-              <div className="alert alert-error" role="alert">
-                <AlertCircle size={18} />
-                <span>{error}</span>
-                <button
-                  className="text-button"
-                  onClick={() => void queueRefresh.current?.request()}
-                >
-                  Повторить
-                </button>
-              </div>
-            )}
-            {notice && (
-              <div className="alert alert-success" role="status">
-                <Check size={18} />
-                <span>{notice}</span>
-              </div>
-            )}
-            <section className="shift-summary" aria-label="Сводка смены">
-              <strong>Заказов в очереди: {total}</strong>
-              <span>Готовы к выдаче: {grouped.ready.length}</span>
-              <small>Синхронизация каждые 15 сек.</small>
-            </section>
-            <div className="dispatch-layout">
-              <section className="dispatch-list" aria-label="Очередь заказов">
-                <h2>Ближайшие заказы</h2>
-                <p className="dispatch-list-caption">ЗАКАЗ / ВРЕМЯ / СТАТУС</p>
-                {loading && orders.length === 0 && (
-                  <p role="status">Загружаем очередь…</p>
-                )}
-                {!loading && shown.length === 0 && (
-                  <p className="section-empty">
-                    {error
-                      ? "Очередь недоступна"
-                      : "Нет заказов в этом разделе."}
-                  </p>
-                )}
-                {shown.map((order) => (
-                  <button
-                    key={order.id}
-                    className="dispatch-row"
-                    aria-pressed={focused?.id === order.id}
-                    onClick={() => setSelected(order)}
-                  >
-                    <strong>{order.order_number}</strong>
-                    <span>
-                      {formatTime(order.slot_start_time, true)}–
-                      {formatTime(order.slot_end_time)}
-                    </span>
-                    <small
-                      className={`dispatch-status status-${order.status.toLowerCase()}`}
-                    >
-                      {STATUS_LABELS[order.status]}
-                    </small>
-                  </button>
-                ))}
-                {total > orders.length && (
-                  <p className="queue-limit">
-                    Показано {orders.length} из {total} заказов.
-                  </p>
-                )}
-              </section>
-              <section className="working-ticket" aria-label="Рабочая карточка">
-                {focused ? (
-                  <>
-                    <h2>{focused.order_number}</h2>
-                    <span
-                      className={`status-pill status-${focused.status.toLowerCase()}`}
-                    >
-                      {STATUS_LABELS[focused.status]}
-                    </span>
-                    <h3>
-                      Получение {formatTime(focused.slot_start_time)}–
-                      {formatTime(focused.slot_end_time)}
-                    </h3>
-                    <p className="working-ticket-date">
-                      {formatTime(focused.slot_start_time, true)} МСК · версия{" "}
-                      {focused.version}
-                    </p>
-                    <ul className="working-ticket-items">
-                      {focused.items.map((item) => (
-                        <li key={item.id}>
-                          <span>
-                            {item.name_at_moment} × {item.quantity}
-                          </span>
-                          <strong>
-                            {formatMoney(item.price_at_moment * item.quantity)}
-                          </strong>
-                        </li>
-                      ))}
-                    </ul>
-                    <p className="working-ticket-total">
-                      Итого {formatMoney(focused.total_amount)}
-                    </p>
-                    <p className="staff-payment">
-                      {focused.payment_status === "DEMO_PAID"
-                        ? "Оплачено с демонстрационного баланса"
-                        : focused.payment_status === "DEMO_REFUNDED"
-                          ? "Демонстрационные средства возвращены"
-                          : focused.payment_status === "NOT_REQUIRED"
-                            ? "Оплата не требуется"
-                            : "Данные об оплате не получены"}
-                    </p>
-                    <div className="working-guidance">
-                      <ClipboardList size={22} />
-                      <div>
-                        <strong>
-                          {focused.status === "READY"
-                            ? "Проверьте заказ перед выдачей"
-                            : "Следующее действие"}
-                        </strong>
-                        <p>
-                          {focused.status === "READY"
-                            ? "Сверьте номер заказа и состав с гостем."
-                            : focused.status === "PREPARING"
-                              ? "Отметьте готовность после приготовления всех блюд."
-                              : "Начните приготовление выбранного заказа."}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="working-actions">
-                      {action && (
-                        <button
-                          className="primary-button"
-                          disabled={busyId !== null}
-                          onClick={() => void updateStatus(focused, action)}
-                        >
-                          {busyId === focused.id
-                            ? "Сохраняем…"
-                            : action === "PREPARING"
-                              ? "Начать приготовление"
-                              : action === "READY"
-                                ? "Готов к выдаче"
-                                : "Подтвердить выдачу"}
-                          <ArrowRight size={18} />
-                        </button>
-                      )}
-                      {canCancel(focused, session.user.role) && (
-                        <button
-                          className="text-button danger-text"
-                          disabled={busyId !== null}
-                          onClick={() => setCancelCandidate(focused)}
-                        >
-                          Отменить заказ
-                        </button>
-                      )}
-                    </div>
-                  </>
-                ) : (
-                  <div className="working-empty">
-                    <ChefHat size={40} />
-                    <h2>Всё по плану</h2>
-                    <p>
-                      Выберите заказ из очереди. Здесь появятся состав и
-                      следующее действие.
-                    </p>
-                  </div>
-                )}
-              </section>
-            </div>
-          </>
-        )}
-      </div>
-      {cancelCandidate && (
-        <CancelDialog
-          number={cancelCandidate.order_number}
-          busy={busyId !== null}
-          onDismiss={() => setCancelCandidate(null)}
-          onConfirm={() => void cancelOrder(cancelCandidate)}
-        />
-      )}
+      </section>
+      {cancelCandidate && <CancelDialog number={cancelCandidate.order_number} busy={busyId!==null} onDismiss={()=>setCancelCandidate(null)} onConfirm={()=>void cancelOrder(cancelCandidate)}/>}
     </main>
   );
 }
 
-function Wing() {
-  return (
-    <svg
-      className="wing-mark"
-      aria-hidden="true"
-      width="26"
-      height="26"
-      viewBox="0 0 26 26"
-    >
-      <path
-        fill="currentColor"
-        d="M3 6H22L17 10H1L3 6ZM5 12H17L12 16H3L5 12ZM7 18H12L8 21H5L7 18Z"
-      />
-    </svg>
-  );
+function OrderArt({status}:{status:OrderStatus}) {
+  return <img className="order-art" src={"/design/order-"+status.toLowerCase()+".webp"} alt="" loading="lazy"/>;
 }
+
+function DishThumb({id,token}:{id:string;token:string}) {
+  const [url,setUrl]=useState("/design/plate.svg");
+  useEffect(()=>{
+    const controller=new AbortController();
+    apiRequest<{menu_image_url?:string;image_url?:string}>("/menu/items/"+encodeURIComponent(id),token,{signal:controller.signal})
+      .then(item=>{
+        const src=item.menu_image_url || item.image_url;
+        if(!controller.signal.aborted && src && /^(\/api\/v1\/menu\/photos\/|https?:\/\/)/i.test(src)) setUrl(src);
+      }).catch(()=>{});
+    return ()=>controller.abort();
+  },[id,token]);
+  return <img src={url} alt="" referrerPolicy="no-referrer" onError={()=>setUrl("/design/plate.svg")}/>;
+}
+
+function Wing() {return <Send aria-hidden="true" size={24}/>;}

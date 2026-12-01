@@ -204,6 +204,15 @@ def test_file_upload_publishes_two_independent_photos(integration_client, auth_k
     updated = replacement.json()
     assert updated["menu_image_url"] == dish["menu_image_url"]
     assert updated["detail_image_url"] != dish["detail_image_url"]
+    photo_edit = client.put(
+        f"/staff/items/{item_id}/photos", headers=cashier, files={"menu_photo": file("yellow")}
+    )
+    assert photo_edit.status_code == 200, photo_edit.text
+    after = photo_edit.json()
+    assert after["menu_image_url"] != updated["menu_image_url"]
+    assert after["detail_image_url"] == updated["detail_image_url"]
+    assert (after["price"], after["name"]) == (15000, "Soup")
+    assert client.get("/staff/items", headers=cashier).json()["total"] == 1
     old_detail = dish["detail_image_url"].removeprefix("/api/v1/menu")
     assert client.get(old_detail).status_code == 404
     assert client.delete(f"/items/{item_id}", headers=admin).status_code == 204

@@ -1,7 +1,7 @@
 "use client";
 
 import { Plus, RefreshCw, Save, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import {
   apiRequest,
@@ -9,7 +9,8 @@ import {
   type StaffSession,
 } from "../lib/kitchen";
 
-type Category = { id: string; name: string; sort_order: number };
+import { CategoryRail, type Category } from "./category-rail";
+import "./catalog.css";
 type MenuItem = {
   id: string;
   category_id: string;
@@ -117,7 +118,7 @@ function toKopecks(value: string): number {
 
 function responseMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 403) {
-    return "Недостаточно прав. Изменения доступны только администратору.";
+    return "Недостаточно прав для этого действия.";
   }
   if (error instanceof ApiError && error.status === 409) {
     return `${error.message} Обновите данные и проверьте связанные заказы.`;
@@ -131,18 +132,26 @@ function displayPrice(kopecks: number): string {
 
 export function AdminPanel({
   session,
+  section,
   onUnauthorized,
 }: {
   session: StaffSession;
+  section: "menu" | "intervals";
   onUnauthorized: () => void;
 }) {
   const [data, setData] = useState<AdminData>({ categories: [], items: [], slots: [] });
   const [notice, setNotice] = useState<Notice | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [categoryName, setCategoryName] = useState("");
-  const [categorySortOrder, setCategorySortOrder] = useState("0");
-  const [editingCategory, setEditingCategory] = useState<string | null>(null);
+  const admin = session.user.role === "ADMIN";
+  const allowed = admin || (session.user.role === "CASHIER" && section === "menu");
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [itemOpen, setItemOpen] = useState(false);
+  const [slotOpen, setSlotOpen] = useState(false);
+  const [slotDay, setSlotDay] = useState(() => moscowDate(new Date().toISOString()));
+  const [now, setNow] = useState(() => Date.now());
+  const loadEpoch = useRef(0);
+  const mutation = useRef(false);
   const [itemForm, setItemForm] = useState<MenuItemForm>(EMPTY_ITEM);
   const [editingItem, setEditingItem] = useState<string | null>(null);
   const [portions, setPortions] = useState("");
@@ -158,33 +167,53 @@ export function AdminPanel({
   const [editingSlot, setEditingSlot] = useState<string | null>(null);
 
   const load = useCallback(async (): Promise<boolean> => {
+    if (!allowed) return false;
+    const epoch = ++loadEpoch.current;
     setLoading(true);
     try {
-      const [categories, itemPage, slots] = await Promise.all([
-        apiRequest<Category[]>("/menu/categories", session.token),
-        apiRequest<{ items: MenuItem[] }>("/menu/admin/items?limit=100", session.token),
-        apiRequest<TimeSlot[]>("/orders/slots?include_past=true&limit=100", session.token),
-      ]);
-      setData({ categories, items: itemPage.items, slots });
-      setNotice(null);
+      if (section === "menu") {
+        const categories = await apiRequest<Category[]>("/menu/categories", session.token);
+        const items: MenuItem[] = [];
+        const route = admin ? "/menu/admin/items" : "/menu/staff/items";
+        for (;;) {
+          const page = await apiRequest<{items: MenuItem[]; total: number}>(route + "?limit=100&offset=" + items.length, session.token);
+          items.push(...page.items);
+          if (!page.items.length || items.length >= page.total || page.items.length < 100) break;
+        }
+        if (epoch === loadEpoch.current) setData(old => ({...old, categories, items}));
+      } else {
+        const slots: TimeSlot[] = [];
+        for (;;) {
+          const page = await apiRequest<TimeSlot[]>("/orders/slots?include_past=true&limit=100&offset=" + slots.length, session.token);
+          slots.push(...page);
+          if (page.length < 100) break;
+        }
+        if (epoch === loadEpoch.current) setData(old => ({...old, slots}));
+      }
+      if (epoch === loadEpoch.current) setNotice(null);
       return true;
     } catch (error) {
+      if (epoch !== loadEpoch.current) return false;
       if (error instanceof ApiError && error.status === 401) onUnauthorized();
       setNotice({ kind: "error", text: responseMessage(error) });
       return false;
     } finally {
-      setLoading(false);
+      if (epoch === loadEpoch.current) setLoading(false);
     }
-  }, [onUnauthorized, session.token]);
+  }, [admin, allowed, section, onUnauthorized, session.token]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => { loadEpoch.current++; }; }, [load]);
+  useEffect(() => {
+    if(section !== "intervals") return;
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, [section]);
 
-  if (session.user.role !== "ADMIN") {
-    return <div className="admin-denied" role="alert">Управление меню и слотами доступно только администратору.</div>;
-  }
+  if (!allowed) return <div role="alert">Недостаточно прав для этого раздела.</div>;
 
   async function refreshAfter(action: () => Promise<unknown>, success: string): Promise<boolean> {
-    if (busy) return false;
+    if (mutation.current) return false;
+    mutation.current = true;
     setBusy(true);
     setNotice(null);
     try {
@@ -197,43 +226,48 @@ export function AdminPanel({
       setNotice({ kind: "error", text: responseMessage(error) });
       return false;
     } finally {
+      mutation.current = false;
       setBusy(false);
     }
   }
 
-  async function saveCategory(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const name = categoryName.trim();
-    const sort_order = Number(categorySortOrder);
-    if (!name || !Number.isInteger(sort_order)) {
-      setNotice({ kind: "error", text: "Укажите название и целый порядок сортировки." });
-      return;
+  async function saveCategory(raw: string, category?: Category) {
+    const name = raw.trim();
+    if (!name || data.categories.some(c => c.id !== category?.id && c.name.toLocaleLowerCase() === name.toLocaleLowerCase()) || name.toLocaleLowerCase() === "всё меню") {
+      setNotice({kind:"error",text:"Введите уникальное название категории."}); return false;
     }
-    const body = JSON.stringify({ name, sort_order });
-    const path = editingCategory ? `/menu/categories/${editingCategory}` : "/menu/categories";
-    const saved = await refreshAfter(
-      () => apiRequest(path, session.token, { method: editingCategory ? "PUT" : "POST", body }),
-      editingCategory ? "Категория обновлена." : "Категория создана.",
-    );
-    if (!saved) return;
-    setCategoryName("");
-    setCategorySortOrder("0");
-    setEditingCategory(null);
+    const sort_order = category?.sort_order ?? Math.max(-1, ...data.categories.map(c => c.sort_order)) + 1;
+    return refreshAfter(async () => {
+      const saved = await apiRequest<Category>(category ? "/menu/categories/" + category.id : "/menu/categories", session.token,
+        {method:category ? "PUT" : "POST",body:JSON.stringify({name,sort_order})});
+      setCategoryFilter(saved.id);
+    },category ? "Категория обновлена." : "Категория создана.");
   }
 
+  async function reorder(ordered: Category[]) {
+    await refreshAfter(async () => {
+      try {
+        for (const [index,c] of ordered.entries()) {
+          if (c.sort_order !== index) await apiRequest("/menu/categories/" + c.id,session.token,
+            {method:"PUT",body:JSON.stringify({name:c.name,sort_order:index})});
+        }
+      } catch (error) { await load(); throw error; }
+    },"Порядок сохранён.");
+  }
   async function removeCategory(category: Category) {
     if (!window.confirm(`Удалить категорию «${category.name}»?`)) return;
-    await refreshAfter(
+    const removed = await refreshAfter(
       () => apiRequest(`/menu/categories/${category.id}`, session.token, { method: "DELETE" }),
       "Категория удалена.",
     );
+    if (removed) setCategoryFilter("");
   }
 
   async function saveItem(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     try {
-      const price = toKopecks(itemForm.price);
+      const price = admin ? toKopecks(itemForm.price) : 0;
       if (!itemForm.category_id) throw new Error("Выберите категорию.");
       const inputs = new FormData(event.currentTarget);
       const body = new FormData();
@@ -258,7 +292,7 @@ export function AdminPanel({
         price,
         is_available: itemForm.is_available,
       };
-      body.set("item_json", JSON.stringify(metadata));
+      if (admin) body.set("item_json", JSON.stringify(metadata));
       await refreshAfter(
         async () => {
           let id = editingItem;
@@ -268,19 +302,32 @@ export function AdminPanel({
             const created = await apiRequest<MenuItem>("/menu/admin/items/upload", session.token, { method: "POST", body });
             id = created.id;
             setEditingItem(id);
-            if (quantity === null) { resetItem(); return; }
+            if (quantity === null) { setPhotoInputRevision(r => r+1); return; }
             body.delete("menu_photo");
             body.delete("detail_photo");
             body.set("item_json", JSON.stringify(metadata));
           }
+          let inventorySaved = false;
           if (portionsEdited) {
             await apiRequest("/orders/inventory/" + id, session.token, {
               method: "PUT", body: JSON.stringify({ remaining_quantity: quantity }),
             });
+            inventorySaved = true;
             setPortionsEdited(false);
           }
-          await apiRequest("/menu/admin/items/" + id + "/upload", session.token, { method: "PUT", body });
-          resetItem();
+          try {
+            if(admin) await apiRequest("/menu/admin/items/" + id + "/upload", session.token, { method: "PUT", body });
+            else if(body.has("menu_photo") || body.has("detail_photo")) {
+              await apiRequest("/menu/staff/items/" + id + "/photos", session.token, {method:"PUT",body});
+            }
+          } catch(error) {
+            if (inventorySaved && !(error instanceof ApiError && error.status===401)) {
+              await load();
+              throw new Error("Остаток сохранён. Остальные изменения не сохранены. " + responseMessage(error));
+            }
+            throw error;
+          }
+          setPhotoInputRevision(revision => revision+1);
         },
         editingItem ? "Блюдо обновлено." : "Блюдо создано.",
       );
@@ -301,6 +348,7 @@ export function AdminPanel({
     setPortions(String(item.remaining_quantity ?? ""));
     setPortionsEdited(false);
     setEditingItem(item.id);
+    setItemOpen(true);
     setPhotoInputRevision((revision) => revision + 1);
     setItemForm({
       category_id: item.category_id,
@@ -309,7 +357,7 @@ export function AdminPanel({
       price: `${Math.floor(item.price / 100)}.${String(item.price % 100).padStart(2, "0")}`,
       is_available: item.is_available,
     });
-    document.getElementById("item-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+
   }
 
   async function removeItem(item: MenuItem) {
@@ -326,7 +374,9 @@ export function AdminPanel({
       if (!isWeekday(slotForm.date)) throw new Error("Столовая работает по будням в часовом поясе Europe/Moscow.");
       const start_time = toMoscowIso(slotForm.date, slotForm.start);
       const end_time = toMoscowIso(slotForm.date, slotForm.end);
-      if (new Date(start_time).getTime() <= Date.now()) throw new Error("Начало слота должно быть в будущем.");
+      const original = data.slots.find(s => s.id === editingSlot);
+      const changeTime = !original || moscowDate(original.start_time)!==slotForm.date || moscowTime(original.start_time)!==slotForm.start || moscowTime(original.end_time)!==slotForm.end;
+      if (changeTime && new Date(start_time).getTime() <= Date.now()) throw new Error("Начало слота должно быть в будущем.");
       if (new Date(start_time).getTime() >= new Date(end_time).getTime()) {
         throw new Error("Окончание слота должно быть позже начала.");
       }
@@ -336,7 +386,7 @@ export function AdminPanel({
       }
       const currentOrders = data.slots.find((slot) => slot.id === editingSlot)?.current_orders ?? 0;
       if (capacity < currentOrders) throw new Error("Вместимость не может быть меньше числа существующих заказов.");
-      const body = JSON.stringify({ start_time, end_time, capacity });
+      const body = JSON.stringify({ start_time: !changeTime && original ? original.start_time : start_time, end_time: !changeTime && original ? original.end_time : end_time, capacity });
       const path = editingSlot ? `/orders/slots/${editingSlot}` : "/orders/slots";
       const saved = await refreshAfter(
         () => apiRequest(path, session.token, { method: editingSlot ? "PUT" : "POST", body }),
@@ -344,13 +394,15 @@ export function AdminPanel({
       );
       if (!saved) return;
       setEditingSlot(null);
-      setSlotForm({ ...slotForm, date: nextWeekday() });
+      setSlotDay(slotForm.date);
+      setSlotOpen(false);
     } catch (error) {
       setNotice({ kind: "error", text: responseMessage(error) });
     }
   }
 
   function editSlot(slot: TimeSlot) {
+    setSlotOpen(true);
     setEditingSlot(slot.id);
     setSlotForm({
       date: moscowDate(slot.start_time),
@@ -358,7 +410,7 @@ export function AdminPanel({
       end: moscowTime(slot.end_time),
       capacity: String(slot.capacity),
     });
-    document.getElementById("slot-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+
   }
 
   async function removeSlot(slot: TimeSlot) {
@@ -373,130 +425,86 @@ export function AdminPanel({
     );
   }
 
-  return (
-    <div className="admin-panel">
-      {notice && (
-        <div className={`alert ${notice.kind === "error" ? "alert-error" : "alert-success"}`} role={notice.kind === "error" ? "alert" : "status"}>
-          <span>{notice.text}</span>
-          <button aria-label="Скрыть сообщение" className="icon-button" onClick={() => setNotice(null)} type="button"><X size={16} /></button>
-        </div>
-      )}
-      <div className="admin-panel-heading">
-        <div><p className="eyebrow">УПРАВЛЕНИЕ</p><h2>Меню и расписание</h2></div>
-        <button className="secondary-button" disabled={loading || busy} onClick={() => void load()} type="button">
-          <RefreshCw size={15} /> Обновить данные
-        </button>
-      </div>
-      <p className="admin-timezone-note">Даты отображаются по Москве (UTC+3). Слоты доступны по будням; точное время обслуживания настраивается оператором.</p>
-
-      <section className="admin-section">
-        <div className="admin-section-heading"><div><h3>Категории</h3><p>Категории группируют блюда в меню.</p></div></div>
-        <form className="admin-inline-form category-form" onSubmit={saveCategory}>
-          <label>Название<input maxLength={128} onChange={(event) => setCategoryName(event.target.value)} required value={categoryName} /></label>
-          <label>Порядок<input max={2147483647} min={-2147483648} onChange={(event) => setCategorySortOrder(event.target.value)} step="1" type="number" value={categorySortOrder} /></label>
-          <button className="primary-button" disabled={busy} type="submit"><Save size={15} />{editingCategory ? "Сохранить" : "Добавить"}</button>
-          {editingCategory && <button className="secondary-button" onClick={() => { setEditingCategory(null); setCategoryName(""); setCategorySortOrder("0"); }} type="button">Отмена</button>}
-        </form>
-        <div className="admin-list">
-          {data.categories.map((category) => (
-            <div className="admin-list-row" key={category.id}>
-              <div><strong>{category.name}</strong><small>Порядок: {category.sort_order}</small></div>
-              <div className="admin-row-actions">
-                <button className="text-button" onClick={() => { setEditingCategory(category.id); setCategoryName(category.name); setCategorySortOrder(String(category.sort_order)); }} type="button">Изменить</button>
-                <button aria-label={`Удалить ${category.name}`} className="icon-button danger-icon" disabled={busy} onClick={() => void removeCategory(category)} type="button"><Trash2 size={16} /></button>
-              </div>
-            </div>
-          ))}
-          {!loading && data.categories.length === 0 && <p className="admin-empty">Категорий пока нет.</p>}
-        </div>
+  const filtered = data.items.filter(item => !categoryFilter || item.category_id === categoryFilter);
+  const daySlots = data.slots.filter(slot => moscowDate(slot.start_time) === slotDay);
+  const selectedSlot = data.slots.find(slot => slot.id === editingSlot);
+  const reserved = selectedSlot?.current_orders ?? 0;
+  const invalidCapacity = slotForm.capacity.trim() !== "" && Number(slotForm.capacity) < Math.max(1,reserved);
+  const blocked = loading || busy;
+  return <section className="catalog-work">
+    <header className="catalog-tools"><h1>{section==="menu" ? "Меню" : "Интервалы выдачи"}</h1>
+      <button type="button" disabled={blocked} aria-label="Обновить данные" onClick={()=>void load()}><RefreshCw size={18}/></button>
+    </header>
+    {notice && <p className={'catalog-notice '+notice.kind} role={notice.kind==="error"?"alert":"status"}>{notice.text}
+      <button aria-label="Скрыть сообщение" onClick={()=>setNotice(null)}><X size={16}/></button></p>}
+    {loading && <p role="status">Обновляем данные…</p>}
+    {section==="menu" ? <div className="catalog-columns">
+      <section><CategoryRail categories={data.categories} editable={admin} busy={blocked} selected={categoryFilter} setSelected={setCategoryFilter}
+        saveName={saveCategory} remove={removeCategory} reorder={reorder}/>
+        {admin && <button disabled={blocked} className="catalog-add" onClick={()=>{resetItem();setItemForm({...EMPTY_ITEM,category_id:categoryFilter || data.categories[0]?.id || ""});setItemOpen(true);}}><Plus size={16}/> Добавить блюдо</button>}
+        <div className="catalog-grid">{filtered.map(item=><button key={item.id} type="button" className="dish-tile" aria-pressed={item.id===editingItem} disabled={busy} onClick={()=>editItem(item)}>
+          <span className="tile-img">{item.menu_image_url || item.image_url ? <img src={item.menu_image_url || item.image_url || undefined} alt="" loading="lazy"/> : <span>Без фото</span>}</span>
+          <strong>{item.name}</strong><span className="tile-foot"><span>{displayPrice(item.price)}</span><small>{!item.is_available?"Скрыто":item.remaining_quantity===0?"Закончилось":item.remaining_quantity==null?"Без ограничения":item.remaining_quantity+" порц."}</small></span>
+        </button>)}</div>
+        {!loading && !notice?.kind && !filtered.length && <p>В этой категории пока нет блюд.</p>}
       </section>
-
-      <section className="admin-section">
-        <div className="admin-section-heading"><div><h3>{editingItem ? "Изменить блюдо" : "Блюда"}</h3><p>Цена вводится в рублях, сервер хранит копейки.</p></div></div>
-        <form className="admin-item-form" id="item-form" onSubmit={saveItem}>
-          <label>Название<input maxLength={256} onChange={(event) => setItemForm({ ...itemForm, name: event.target.value })} required value={itemForm.name} /></label>
-          <label>Категория<select onChange={(event) => setItemForm({ ...itemForm, category_id: event.target.value })} required value={itemForm.category_id}><option value="">Выберите категорию</option>{data.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
-          <label>Цена, ₽<input inputMode="decimal" onChange={(event) => setItemForm({ ...itemForm, price: event.target.value })} placeholder="Например, 125,50" required value={itemForm.price} /></label>
-          <label>Остаток порций<input type="number" min="0" max="2147483647" step="1" inputMode="numeric"
-            placeholder="Без ограничения" value={portions}
-            onChange={(event) => { setPortions(event.target.value); setPortionsEdited(true); }} /></label>
-          <div className="admin-photo-fields span-all" key={photoInputRevision}>
-            <DishFileField name="menu_photo" label="Фото для меню" current={itemBeingEdited?.menu_image_url ?? itemBeingEdited?.image_url}
-              disabled={busy} required={!editingItem} />
-            <DishFileField name="detail_photo" label="Фото для страницы блюда" current={itemBeingEdited?.detail_image_url}
-              disabled={busy} required={!editingItem} />
-            <p>JPEG, PNG или WebP, до 5 МБ на фото.{editingItem && " Чтобы сохранить текущее фото, оставьте поле пустым."}</p>
-          </div>
-          <label className="span-all">Описание<textarea maxLength={10000} onChange={(event) => setItemForm({ ...itemForm, description: event.target.value })} rows={2} value={itemForm.description} /></label>
-          {editingItem && <label className="availability-control"><input checked={itemForm.is_available} onChange={(event) => setItemForm({ ...itemForm, is_available: event.target.checked })} type="checkbox" /> Доступно покупателям</label>}
-          <div className="form-actions span-all">
-            <button className="primary-button" disabled={busy || data.categories.length === 0} type="submit"><Save size={15} />{editingItem ? "Сохранить блюдо" : "Добавить блюдо"}</button>
-            {editingItem && <button className="secondary-button" disabled={busy} onClick={resetItem} type="button">Отмена</button>}
-          </div>
-        </form>
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead><tr><th>Блюдо</th><th>Категория</th><th>Цена</th><th>Доступность</th><th><span className="sr-only">Действия</span></th></tr></thead>
-            <tbody>
-              {data.items.map((item) => (
-                <tr key={item.id}>
-                  <td><strong>{item.name}</strong>{item.description && <small>{item.description}</small>}</td>
-                  <td>{data.categories.find((category) => category.id === item.category_id)?.name ?? "Категория удалена"}</td>
-                  <td>{displayPrice(item.price)}</td>
-                  <td><span className={item.is_available && item.remaining_quantity !== 0 ? "availability available" : "availability unavailable"}>{!item.is_available ? "Скрыто" : item.remaining_quantity === 0 ? "Закончилось" : item.remaining_quantity == null ? "В меню" : "Остаток: " + item.remaining_quantity}</span></td>
-                  <td><div className="admin-row-actions"><button className="text-button" disabled={busy} onClick={() => editItem(item)} type="button">Изменить</button><button aria-label={`Удалить ${item.name}`} className="icon-button danger-icon" disabled={busy} onClick={() => void removeItem(item)} type="button"><Trash2 size={16} /></button></div></td>
-                </tr>
-              ))}
-              {!loading && data.items.length === 0 && <tr><td className="admin-empty" colSpan={5}>Блюд пока нет.</td></tr>}
-            </tbody>
-          </table>
+      {itemOpen ? <form className="catalog-editor" onSubmit={saveItem}>
+        <header><h2>{editingItem ? itemForm.name : "Новое блюдо"}</h2><button type="button" aria-label="Закрыть редактор блюда" disabled={busy} onClick={()=>{setItemOpen(false);resetItem();}}><X size={18}/></button></header>
+        <fieldset disabled={busy}>
+        {admin ? <><label>Название<input maxLength={256} required value={itemForm.name} onChange={e=>setItemForm({...itemForm,name:e.target.value})}/></label>
+          <div className="catalog-pair"><label>Категория<select required value={itemForm.category_id} onChange={e=>setItemForm({...itemForm,category_id:e.target.value})}><option value="">Выберите категорию</option>{data.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <label>Цена, ₽<input inputMode="decimal" required value={itemForm.price} onChange={e=>setItemForm({...itemForm,price:e.target.value})}/></label></div></> :
+          <p>{data.categories.find(c=>c.id===itemForm.category_id)?.name} · {displayPrice(itemBeingEdited?.price ?? 0)}</p>}
+        <label>Остаток порций<input type="number" min="0" max="2147483647" step="1" placeholder="Без ограничения" value={portions} onChange={e=>{setPortions(e.target.value);setPortionsEdited(true);}}/></label>
+        <div className="catalog-photos" key={photoInputRevision}>
+          <DishFileField name="menu_photo" label="Фото для меню" current={itemBeingEdited?.menu_image_url ?? itemBeingEdited?.image_url} required={!editingItem}/>
+          <DishFileField name="detail_photo" label="Фото для карточки" current={itemBeingEdited?.detail_image_url} required={!editingItem}/>
         </div>
-      </section>
-
-      <section className="admin-section">
-        <div className="admin-section-heading"><div><h3>{editingSlot ? "Изменить слот" : "Слоты выдачи"}</h3><p>Будни, Europe/Moscow. Часы обслуживания задаёт оператор.</p></div></div>
-        <form className="admin-inline-form slot-form" id="slot-form" onSubmit={saveSlot}>
-          <label>Дата (МСК)<input disabled={(data.slots.find((slot) => slot.id === editingSlot)?.current_orders ?? 0) > 0} onChange={(event) => setSlotForm({ ...slotForm, date: event.target.value })} required type="date" value={slotForm.date} /></label>
-          <label>Начало (МСК)<input disabled={(data.slots.find((slot) => slot.id === editingSlot)?.current_orders ?? 0) > 0} onChange={(event) => setSlotForm({ ...slotForm, start: event.target.value })} required type="time" value={slotForm.start} /></label>
-          <label>Окончание (МСК)<input disabled={(data.slots.find((slot) => slot.id === editingSlot)?.current_orders ?? 0) > 0} onChange={(event) => setSlotForm({ ...slotForm, end: event.target.value })} required type="time" value={slotForm.end} /></label>
-          <label>Вместимость<input min={editingSlot ? data.slots.find((slot) => slot.id === editingSlot)?.current_orders ?? 1 : 1} onChange={(event) => setSlotForm({ ...slotForm, capacity: event.target.value })} required step="1" type="number" value={slotForm.capacity} /></label>
-          <button className="primary-button" disabled={busy} type="submit"><Plus size={15} />{editingSlot ? "Сохранить" : "Создать слот"}</button>
-          {editingSlot && <button className="secondary-button" onClick={() => { setEditingSlot(null); setSlotForm({ ...slotForm, date: nextWeekday() }); }} type="button">Отмена</button>}
-        </form>
-        {(data.slots.find((slot) => slot.id === editingSlot)?.current_orders ?? 0) > 0 && (
-          <p className="admin-inline-note">Время слота нельзя менять: в нём уже есть заказы. Вместимость можно увеличить или оставить без изменений.</p>
-        )}
-        <div className="admin-table-wrap">
-          <table className="admin-table slots-table">
-            <thead><tr><th>Время (МСК)</th><th>Свободно</th><th>Заказов</th><th><span className="sr-only">Действия</span></th></tr></thead>
-            <tbody>
-              {data.slots.map((slot) => (
-                <tr key={slot.id}>
-                  <td>{formatMoscow(slot.start_time)}–{moscowTime(slot.end_time)}</td>
-                  <td>{slot.capacity - slot.current_orders} / {slot.capacity}</td>
-                  <td>{slot.current_orders}</td>
-                  <td><div className="admin-row-actions"><button className="text-button" onClick={() => editSlot(slot)} type="button">Изменить</button><button aria-label="Удалить слот" className="icon-button danger-icon" disabled={busy || slot.current_orders > 0} onClick={() => void removeSlot(slot)} type="button"><Trash2 size={16} /></button></div></td>
-                </tr>
-              ))}
-              {!loading && data.slots.length === 0 && <tr><td className="admin-empty" colSpan={4}>Слотов пока нет.</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      {loading && <p className="admin-loading">Обновляем данные…</p>}
-    </div>
-  );
+        {admin ? <><label>Описание<textarea maxLength={10000} rows={2} value={itemForm.description} onChange={e=>setItemForm({...itemForm,description:e.target.value})}/></label>
+          <label className="catalog-check"><input type="checkbox" checked={itemForm.is_available} onChange={e=>setItemForm({...itemForm,is_available:e.target.checked})}/>Доступно покупателям</label></> :
+          itemForm.description && <p>{itemForm.description}</p>}
+        </fieldset><footer>
+        {admin && itemBeingEdited && <button type="button" disabled={blocked} onClick={async()=>{await removeItem(itemBeingEdited);}}><Trash2 size={16}/> Удалить блюдо</button>}
+        <button type="submit" className="save" disabled={blocked || !data.categories.length}><Save size={16}/>Сохранить</button></footer>
+      </form> : <div className="catalog-prompt">Выберите блюдо для редактирования</div>}
+    </div> : <div className="catalog-columns slot-columns"><section>
+      <div className="slot-tools"><label>Расписание · МСК<input type="date" required value={slotDay} onChange={e=>{if(e.target.value){setSlotDay(e.target.value);setSlotOpen(false);}}}/></label>
+        <button className="catalog-add" disabled={blocked} onClick={()=>{setEditingSlot(null);setSlotOpen(true);setSlotForm({date:slotDay,start:"11:00",end:"11:30",capacity:"30"});}}><Plus size={16}/>Добавить интервал</button></div>
+      <div className="catalog-grid">{daySlots.map(slot=>{
+        const full=slot.current_orders>=slot.capacity, art=full?"full":slot.current_orders?"partial":"empty";
+        const start=Date.parse(slot.start_time),end=Date.parse(slot.end_time);
+        return <button className="slot-tile" key={slot.id} aria-pressed={editingSlot===slot.id && slotOpen} disabled={busy} onClick={()=>editSlot(slot)}>
+          <img alt="" src={'/design/intervals/'+art+'.webp'}/>
+          <span className="tile-foot"><strong>{moscowTime(slot.start_time)}–{moscowTime(slot.end_time)}</strong><small>{full?"Заполнен":slot.current_orders?"Есть места":"Свободен"}</small></span>
+          <span>{full||!slot.current_orders ? slot.current_orders+" из "+slot.capacity+" заказов" : "Осталось "+(slot.capacity-slot.current_orders)+" из "+slot.capacity}{now>=end?" · Завершён":now>=start?" · Сейчас":""}</span>
+          <progress aria-label="Загрузка интервала" max={slot.capacity} value={slot.current_orders}/></button>;
+      })}</div>
+      {!loading && notice?.kind!=="error" && !daySlots.length && <p>На этот день интервалов пока нет.</p>}
+    </section>{slotOpen ? <form className="catalog-editor" onSubmit={saveSlot}>
+      <header><h2>{editingSlot?"Интервал":"Новый интервал"}</h2><button type="button" aria-label="Закрыть интервал" disabled={busy} onClick={()=>setSlotOpen(false)}><X size={18}/></button></header>
+      <fieldset disabled={busy}><label>Дата (МСК)<input required type="date" disabled={reserved>0} value={slotForm.date} onChange={e=>setSlotForm({...slotForm,date:e.target.value})}/></label>
+      <div className="catalog-pair">{(["start","end"] as const).map(k=><label key={k}>{k==="start"?"Начало (МСК)":"Окончание (МСК)"}<input required type="time" disabled={reserved>0} value={slotForm[k]} onChange={e=>setSlotForm({...slotForm,[k]:e.target.value})}/></label>)}</div>
+      <label>Вместимость, заказов<input required type="number" min={Math.max(1,reserved)} max="2147483647" aria-invalid={invalidCapacity} value={slotForm.capacity} onChange={e=>setSlotForm({...slotForm,capacity:e.target.value})}/></label>
+      {invalidCapacity && <p role="alert">Минимум {Math.max(1,reserved)}. Уже заказано: {reserved}.</p>}
+      {reserved>0 && <p>Заказов на интервал: {reserved}. Время и удаление заблокированы.</p>}
+      </fieldset><footer>{selectedSlot && <button type="button" disabled={blocked||reserved>0} onClick={()=>void removeSlot(selectedSlot)}><Trash2 size={16}/>Удалить интервал</button>}
+      <button className="save" type="submit" disabled={blocked || invalidCapacity}><Save size={16}/>Сохранить</button></footer>
+    </form> : <div className="catalog-prompt">Выберите интервал в расписании</div>}</div>}
+  </section>;
 }
 
-function DishFileField({ name, label, current, disabled, required }: {
-  name: string; label: string; current?: string | null; disabled: boolean; required: boolean;
-}) {
-  return (
-    <label>
-      {label}
-      {current && <img className="admin-photo-preview" src={current} alt="Текущее фото" loading="lazy" referrerPolicy="no-referrer" />}
-      <input aria-label={label} accept="image/jpeg,image/png,image/webp" disabled={disabled}
-        type="file" name={name} required={required} />
-    </label>
-  );
+function DishFileField({name,label,current,required}:{name:string;label:string;current?:string|null;required:boolean}) {
+  const [file,setFile]=useState<File>();
+  const [preview,setPreview]=useState("");
+  useEffect(()=>{
+    if(!file){setPreview("");return;}
+    const url=URL.createObjectURL(file);
+    setPreview(url);
+    return ()=>URL.revokeObjectURL(url);
+  },[file]);
+  return <label className={'dish-upload '+(name==="detail_photo"?"portrait":"shelf")}>{label}
+    <span className="upload-preview">{(preview||current)?<img src={preview||current||undefined} alt={label}/>:<span>Добавить фото</span>}</span>
+    <span className="upload-action">{preview||current?"Заменить фото":"Выбрать файл"}</span>
+    <input aria-label={label} type="file" required={required} accept="image/jpeg,image/png,image/webp" name={name} onChange={e=>setFile(e.target.files?.[0])}/>
+  </label>;
 }

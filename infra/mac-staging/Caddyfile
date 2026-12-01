@@ -130,7 +130,7 @@ import routes.caddy
 	import edge_http
 	route {
 		import clean_request
-		@upload expression `({method} == 'POST' && {path} == '/api/v1/menu/admin/items/upload') || ({method} == 'PUT' && path_regexp('^/api/v1/menu/admin/items/[0-9a-f-]{36}/upload$'))`
+		@upload expression `({method} == 'POST' && {path} == '/api/v1/menu/admin/items/upload') || ({method} == 'PUT' && path_regexp('^/api/v1/menu/(admin/items/[0-9a-f-]{36}/upload|staff/items/[0-9a-f-]{36}/photos)$'))`
 		handle @upload {
 			request_body {
 				max_size 11MiB
@@ -167,7 +167,7 @@ import routes.caddy
 		}
 
 		handle_path /api/v1/menu/* {
-			@menu path /categories /categories/* /items /items/* /admin/items /photos/*
+			@menu path /categories /categories/* /items /items/* /admin/items /staff/items /photos/*
 			route {
 				reverse_proxy @menu menu-service:8000 {
 					import clean_upstream

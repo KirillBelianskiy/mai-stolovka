@@ -70,7 +70,7 @@ export function MenuFeed({ active, openDish, openProfile, cart, canAdd, add, fee
   const items = [
     ...new Map(menu.data?.pages.flatMap((page) => page.items).map((item) => [item.id, item])).values(),
   ];
-  const options = [{ id: null, name: "На обед" }, ...(categories.data ?? []).filter((entry) => entry.published_item_count !== 0)];
+  const options = [{ id: null, name: "Всё меню" }, ...(categories.data ?? []).filter((entry) => entry.published_item_count !== 0)];
   const featured = items.filter((item) => item.is_available).slice(0, 3);
   const sections = (categories.data ?? []).flatMap(({ id, name }) => {
     const matching = items.filter((item) => item.category_id === id);
@@ -259,7 +259,7 @@ export function MenuFeed({ active, openDish, openProfile, cart, canAdd, add, fee
           ))}
         </nav>
         <div className="feed-content">
-          <h1 id="menu-heading" tabIndex={-1}>{category === null ? "Что на обед?" : filterTitle}</h1>
+          <h1 id="menu-heading" className={category === null ? "sr-only" : undefined} tabIndex={-1}>{category === null ? "Всё меню" : filterTitle}</h1>
           {categories.isError && (
             <div className="feed-feedback" role="status">
               Категории пока недоступны.

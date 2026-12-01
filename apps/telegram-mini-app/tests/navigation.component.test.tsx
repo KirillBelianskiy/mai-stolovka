@@ -88,7 +88,7 @@ test("Telegram launch gives the existing auth provider the signed data and lands
   window.location.hash = "tgWebAppData=synthetic-test-vector";
   mount();
   expect(screen.getByRole("heading", { name: "Открываем меню" })).toBeTruthy();
-  await screen.findByRole("heading", { name: "Что на обед?" });
+  await screen.findByRole("heading", { name: "Всё меню" });
   expect(fetcher).toHaveBeenCalledWith("/api/v1/users/auth/telegram", expect.objectContaining({
     method: "POST", body: JSON.stringify({ init_data: "synthetic-test-vector" }),
   }));
@@ -181,7 +181,7 @@ test("category changes carry the current scroll offset and restore each saved po
   expect(feed.scrollTop).toBe(183);
 
   feed.scrollTop = 240;
-  await user.click(screen.getByRole("button", { name: "На обед" }));
+  await user.click(screen.getByRole("button", { name: "Всё меню" }));
   await screen.findAllByRole("button", { name: /Подробнее: Борщ/ });
   expect(feed.scrollTop).toBe(183);
   await user.click(screen.getByRole("button", { name: "Супы" }));

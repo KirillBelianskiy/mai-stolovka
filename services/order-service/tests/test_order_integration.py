@@ -556,6 +556,8 @@ def test_competing_orders_reserve_stock_once_and_cancel_restores_it(integration_
     shoppers = [(auth(auth_keys[0]), uuid4()) for _ in range(2)]
     assert client.put(path, headers=shoppers[0][0], json=stock).status_code == 403
     assert client.put(path, headers=admin, json=stock).status_code == 200
+    assert client.put(path, headers=auth(auth_keys[0], "COOK"), json=stock).status_code == 403
+    assert client.put(path, headers=auth(auth_keys[0], "CASHIER"), json=stock).status_code == 200
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(lambda shopper: submit(client, body, *shopper), shoppers))
     assert sorted(r.status_code for r in results) == [201, 409]

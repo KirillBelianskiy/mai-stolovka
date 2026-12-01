@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from menu_service.config import Settings
@@ -33,3 +34,20 @@ def test_unreachable_database_returns_sanitized_503() -> None:
 def test_batch_snapshot_validates_request() -> None:
     with TestClient(create_app(Settings(database_url=None))) as client:
         assert client.post("/item-snapshots", json={"item_ids": []}).status_code == 422
+
+
+@pytest.mark.parametrize("role", ["CLIENT", "COOK", "CASHIER", "ADMIN"])
+def test_cashier_photo_route_rejects_catalog_fields_and_non_staff(role: str) -> None:
+    from menu_service.api.dependencies import access_claims, session
+    from menu_service.infrastructure.tokens import AccessClaims
+
+    app = create_app(Settings(database_url=None))
+    app.dependency_overrides[session] = lambda: object()
+    path = "/staff/items/11111111-1111-4111-8111-111111111111/photos"
+    with TestClient(app) as client:
+        app.dependency_overrides[access_claims] = lambda: AccessClaims.model_construct(role=role)
+        result = client.put(path, data={"item_json": '{"price":1}'})
+        assert result.status_code == (422 if role in ("CASHIER", "ADMIN") else 403)
+        if role == "CASHIER":
+            assert client.get("/admin/items").status_code == 403
+            assert client.post("/categories", json={"name": "X"}).status_code == 403

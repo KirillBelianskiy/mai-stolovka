@@ -87,7 +87,7 @@ kitchen.maistolovka.me {
 		respond @outside 403
 		header Cache-Control no-store
 		import clean
-		@upload expression `({method} == 'POST' && {path} == '/api/v1/menu/admin/items/upload') || ({method} == 'PUT' && path_regexp('^/api/v1/menu/admin/items/[0-9a-f-]{36}/upload$'))`
+		@upload expression `({method} == 'POST' && {path} == '/api/v1/menu/admin/items/upload') || ({method} == 'PUT' && path_regexp('^/api/v1/menu/(admin/items/[0-9a-f-]{36}/upload|staff/items/[0-9a-f-]{36}/photos)$'))`
 		handle @upload {
 			request_body {
 				max_size 11MiB
@@ -116,7 +116,7 @@ kitchen.maistolovka.me {
 		handle /api/v1/ws/kitchen {
 			reverse_proxy websocket-service:8000
 		}
-		@staff_menu path_regexp ^/api/v1/menu/(photos/[0-9a-f-]{36}/(menu|detail)/[0-9a-f-]{36}|categories(/[^/]+)?|items(/[^/]+)?|admin/items)$
+		@staff_menu path_regexp ^/api/v1/menu/(photos/[0-9a-f-]{36}/(menu|detail)/[0-9a-f-]{36}|categories(/[^/]+)?|items(/[^/]+)?|admin/items|staff/items)$
 		handle @staff_menu {
 			uri strip_prefix /api/v1/menu
 			reverse_proxy menu-service:8000

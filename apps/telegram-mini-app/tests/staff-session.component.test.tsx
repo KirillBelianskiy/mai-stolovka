@@ -6,9 +6,15 @@ import StaffHome from "../../kitchen-app/src/app/page";
 vi.mock("../../kitchen-app/src/components/admin-panel", () => ({
   AdminPanel: () => null,
 }));
-beforeEach(() => sessionStorage.clear());
+const nativeShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
+beforeEach(() => {
+  sessionStorage.clear();
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
+});
 afterEach(() => {
   cleanup();
+  if (nativeShowModal) Object.defineProperty(HTMLDialogElement.prototype, "showModal", nativeShowModal);
+  else Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   vi.unstubAllGlobals();
 });
 
@@ -55,6 +61,7 @@ test("overlapping staff actions submit one versioned mutation", async () => {
   await user.type(screen.getByLabelText("Логин"), "cook");
   await user.type(screen.getByLabelText("Пароль"), "synthetic-password");
   await user.click(screen.getByRole("button", {name: "Войти"}));
+  await user.click(await screen.findByText("MAI-200002"));
   const button = await screen.findByRole("button", {name: "Начать приготовление"});
   act(() => { fireEvent.click(button); fireEvent.click(button); });
   expect(mutations).toBe(1);
@@ -102,10 +109,12 @@ test.each(["success", "unauthorized"])(
     await user.type(screen.getByLabelText("Пароль"), "synthetic-password");
     await user.click(screen.getByRole("button", { name: "Войти" }));
     await waitFor(() => expect(adminQueueStarted).toBe(true));
+    await user.click(screen.getByRole("button", { name: "Профиль сотрудника" }));
     await user.click(screen.getByRole("button", { name: "Выйти" }));
     await user.type(screen.getByLabelText("Логин"), "cook");
     await user.type(screen.getByLabelText("Пароль"), "synthetic-password");
     await user.click(screen.getByRole("button", { name: "Войти" }));
+    await user.click(await screen.findByText("MAI-200002"));
     await screen.findByRole("heading", { name: "MAI-200002" });
     await act(async () => {
       completeAdmin(

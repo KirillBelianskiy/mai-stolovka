@@ -5,7 +5,7 @@
 import routes.caddy
 
 (local_api) {
-	@upload expression `({method} == 'POST' && {path} == '/api/v1/menu/admin/items/upload') || ({method} == 'PUT' && path_regexp('^/api/v1/menu/admin/items/[0-9a-f-]{36}/upload$'))`
+	@upload expression `({method} == 'POST' && {path} == '/api/v1/menu/admin/items/upload') || ({method} == 'PUT' && path_regexp('^/api/v1/menu/(admin/items/[0-9a-f-]{36}/upload|staff/items/[0-9a-f-]{36}/photos)$'))`
 	handle @upload {
 		request_body {
 			max_size 11MiB

@@ -64,10 +64,12 @@ export function startKitchenRealtime({
   token,
   refresh,
   onUnauthorized,
+  onConnectionChange,
 }: {
   token: string;
   refresh: (quiet?: boolean) => void;
   onUnauthorized: (code: number) => void;
+  onConnectionChange?: (connected: boolean) => void;
 }) {
   let stopped = false;
   let socket: WebSocket | undefined;
@@ -130,6 +132,7 @@ export function startKitchenRealtime({
       }
       if (message.type === "ready" && !subscribed) {
         subscribed = true;
+        onConnectionChange?.(true);
         attempts = 0;
         window.clearTimeout(handshake);
         reconcile();
@@ -141,6 +144,7 @@ export function startKitchenRealtime({
       if (socket !== connection) return;
       socket = undefined;
       window.clearTimeout(handshake);
+      onConnectionChange?.(false);
       if (code === 4401 || code === 4403) {
         stop();
         onUnauthorized(code);

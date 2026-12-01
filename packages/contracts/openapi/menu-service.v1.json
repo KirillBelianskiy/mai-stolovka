@@ -27,6 +27,36 @@
         "title": "Body_create_item_with_photos_admin_items_upload_post",
         "type": "object"
       },
+      "Body_update_item_photos_staff_items__item_id__photos_put": {
+        "properties": {
+          "detail_photo": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Photo"
+          },
+          "menu_photo": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Menu Photo"
+          }
+        },
+        "title": "Body_update_item_photos_staff_items__item_id__photos_put",
+        "type": "object"
+      },
       "Body_update_item_with_photos_admin_items__item_id__upload_put": {
         "properties": {
           "detail_photo": {
@@ -1230,6 +1260,124 @@
           }
         },
         "summary": "Item Photo",
+        "tags": [
+          "menu"
+        ]
+      }
+    },
+    "/staff/items": {
+      "get": {
+        "operationId": "admin_items_staff_items_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Admin Items",
+        "tags": [
+          "menu"
+        ]
+      }
+    },
+    "/staff/items/{item_id}/photos": {
+      "put": {
+        "operationId": "update_item_photos_staff_items__item_id__photos_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_update_item_photos_staff_items__item_id__photos_put"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Item Photos",
         "tags": [
           "menu"
         ]

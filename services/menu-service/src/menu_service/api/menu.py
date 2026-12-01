@@ -47,6 +47,15 @@ async def require_admin(claims: Claims) -> AccessClaims:
 Admin = Annotated[AccessClaims, Depends(require_admin)]
 
 
+async def require_catalog_staff(claims: Claims) -> AccessClaims:
+    if claims.role not in {"ADMIN", "CASHIER"}:
+        raise HTTPException(403, "Catalog staff role required")
+    return claims
+
+
+CatalogStaff = Annotated[AccessClaims, Depends(require_catalog_staff)]
+
+
 async def commit_change(db: Session) -> None:
     try:
         await db.commit()
@@ -140,10 +149,10 @@ async def items(
     )
 
 
-@router.get("/admin/items", response_model=ItemPage)
+@router.get("/admin/items", response_model=ItemPage, dependencies=[Depends(require_admin)])
+@router.get("/staff/items", response_model=ItemPage, dependencies=[Depends(require_catalog_staff)])
 async def admin_items(
     request: Request,
-    admin: Admin,
     db: Session,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -210,19 +219,19 @@ async def read_photo(upload: UploadFile, kind: PhotoKind) -> bytes:
 async def save_item_with_photos(
     db: Session,
     item_id: UUID | None,
-    item_json: str,
+    item_json: str | None,
     menu_photo: UploadFile | None,
     detail_photo: UploadFile | None,
 ) -> MenuItem:
     try:
-        body = ItemWrite.model_validate_json(item_json)
+        body = ItemWrite.model_validate_json(item_json) if item_json is not None else None
     except ValidationError as error:
         raise HTTPException(422, "Проверьте название, категорию и цену блюда.") from error
 
     # Decode both files before taking the row lock. A failed photo leaves the dish untouched.
     menu = await read_photo(menu_photo, "menu") if menu_photo else None
     detail = await read_photo(detail_photo, "detail") if detail_photo else None
-    values = body.model_dump(exclude_unset=True)
+    values = body.model_dump(exclude_unset=True) if body is not None else {}
     current: MenuItem | None
     if item_id is None:
         current = MenuItem(**values)
@@ -263,6 +272,23 @@ async def update_item_with_photos(
     detail_photo: Annotated[UploadFile | None, File()] = None,
 ) -> MenuItem:
     return await save_item_with_photos(db, item_id, item_json, menu_photo, detail_photo)
+
+
+@router.put("/staff/items/{item_id}/photos", response_model=ItemRead)
+async def update_item_photos(
+    item_id: UUID,
+    request: Request,
+    staff: CatalogStaff,
+    db: Session,
+    menu_photo: Annotated[UploadFile | None, File()] = None,
+    detail_photo: Annotated[UploadFile | None, File()] = None,
+) -> MenuItem:
+    fields = await request.form()
+    if set(fields) - {"menu_photo", "detail_photo"}:
+        raise HTTPException(422, "Разрешено менять только фотографии блюда.")
+    if not menu_photo and not detail_photo:
+        raise HTTPException(422, "Выберите фотографию блюда.")
+    return await save_item_with_photos(db, item_id, None, menu_photo, detail_photo)
 
 
 @router.get(
