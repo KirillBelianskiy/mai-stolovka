@@ -92,7 +92,8 @@ def test_template_edit_preserves_reservations_and_cancel_refunds_once(
     replay = submit(demo, body, owner, key)
     assert replay.json() == order
     loaded = demo.get(f"/{order['id']}", headers=owner).json()
-    assert (loaded["start_time"], loaded["end_time"]) == (order["start_time"], order["end_time"])
+    for field in ("start_time", "end_time"):
+        assert datetime.fromisoformat(loaded[field]) == datetime.fromisoformat(order[field])
     assert demo.get("/wallet", headers=owner).json()["balance"] == 188000
     path = f"/{order['id']}/cancel"
     assert demo.post(path, headers=owner, json={"expected_version": 1}).status_code == 200
