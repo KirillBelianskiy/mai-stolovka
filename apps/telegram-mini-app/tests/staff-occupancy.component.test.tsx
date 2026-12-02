@@ -27,10 +27,11 @@ test("the occupancy slider runs from now until closing and switches hall artwork
   const slider = await screen.findByRole("slider");
   expect(slider.getAttribute("min")).toBe("720");
   expect(slider.getAttribute("max")).toBe("840");
-  expect(slider.getAttribute("aria-valuetext")).toBe("12:00 МСК");
+  expect(slider.getAttribute("aria-valuetext")).toBe("12:00 МСК, забронировано мест: 0");
   expect(container.querySelector("img")?.src).toContain("/intervals/empty.webp");
   fireEvent.change(slider, { target: { value: "731" } });
   expect(screen.getByText("Забронировано 14 из 20 мест")).toBeTruthy();
+  expect(slider.getAttribute("aria-valuetext")).toBe("12:11 МСК, забронировано мест: 14");
   expect(container.querySelector("img")?.src).toContain("/intervals/partial.webp");
   fireEvent.change(slider, { target: { value: "750" } });
   expect(container.querySelector("img")?.src).toContain("/intervals/full.webp");
