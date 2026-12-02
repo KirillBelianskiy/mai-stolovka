@@ -5,6 +5,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "МАИ.Еда",
+  icons: "/mai-eda-logo.svg",
   description: "Меню столовой МАИ. Выберите блюда и соберите свой обед.",
 };
 

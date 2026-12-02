@@ -20,7 +20,7 @@ type Template = Exception & {
 type SavedTemplate = Template & { id: string };
 const NEW_TEMPLATE: Template = {
   name: "", opens_at: "10:00", closes_at: "16:00", weekdays: [1, 2, 3, 4, 5],
-  capacity: 30, default_duration_minutes: 30, max_duration_minutes: 60,
+  capacity: 30, default_duration_minutes: 60, max_duration_minutes: 60,
   enabled: true, exceptions: [],
 };
 
@@ -183,8 +183,11 @@ export function SchedulePanel({session, onUnauthorized}: {session: StaffSession;
           <div className="catalog-pair"><label>Открытие (МСК)<input required type="time" value={value.opens_at} onChange={e => change({opens_at:e.target.value})}/></label>
             <label>Закрытие (МСК)<input required type="time" value={value.closes_at} onChange={e => change({closes_at:e.target.value})}/></label></div>
           <label>Мест в зале<input required type="number" min={1} max={2147483647} value={value.capacity || ""} onChange={e => change({capacity:Number(e.target.value)})}/></label>
-          <div className="catalog-pair"><label>Обычный визит, мин<input required type="number" min={1} value={value.default_duration_minutes || ""} onChange={e => change({default_duration_minutes:Number(e.target.value)})}/></label>
-            <label>Максимум, мин<input required type="number" min={1} value={value.max_duration_minutes || ""} onChange={e => change({max_duration_minutes:Number(e.target.value)})}/></label></div>
+          <label>Максимум времени в зале, мин<input required type="number" min={1}
+            value={value.max_duration_minutes || ""} onChange={e => {
+              const maximum = Number(e.target.value);
+              change({ default_duration_minutes: maximum, max_duration_minutes: maximum });
+            }}/></label>
           <h3>Особые часы</h3>
           <p>Если визит попадает в эти часы, действует более короткий лимит.</p>
           {value.exceptions.map((ex, index) => <fieldset key={index} className="schedule-exception"><legend>Период {index + 1}</legend>

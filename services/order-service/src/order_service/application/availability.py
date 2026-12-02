@@ -128,13 +128,15 @@ def availability_for_day(
                     [next_full - minute, template.max_duration_minutes]
                     + [max(a - minute, limit) for a, b, limit in limits if b > minute]
                 )
-                options = [length for length in durations if length <= longest]
-                if not options or (duration is not None and duration not in options):
+                if longest < 1 or (duration is not None and not 1 <= duration <= longest):
                     continue
+                options = [length for length in durations if length < longest] + [longest]
                 chosen = duration or max(
                     (length for length in options if length <= template.default_duration_minutes),
                     default=options[0],
                 )
+                if chosen not in options:
+                    options = sorted([*options, chosen])
             candidates.append(
                 (
                     minute,

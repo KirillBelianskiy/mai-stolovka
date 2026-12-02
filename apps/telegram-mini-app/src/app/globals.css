@@ -233,7 +233,7 @@ strong { font-weight: 700; }
   justify-content: space-between;
   align-items: center;
 }
-.menu-header > svg { color: #b8ceff; }
+.menu-header > img { flex: none; }
 .menu-header > div { display: flex; align-items: center; gap: 9px; }
 .menu-header .round-button { pointer-events: auto; }
 .menu-header strong { font-size: 1.0625rem; }
@@ -482,6 +482,12 @@ strong { font-weight: 700; }
 .checkout-summary h2 { font-size: 1.1875rem; font-weight: 700; margin-bottom: 8px; }
 .checkout-summary > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .checkout-summary strong { text-align: end; }
+.checkout-dishes { list-style: none; margin: 0 0 12px; padding: 0; }
+.checkout-dishes li { display: flex; align-items: center; gap: 10px; padding-block: 8px; border-bottom: 1px solid var(--line); }
+.checkout-dishes .dish-photo { width: 44px; height: 44px; border-radius: 8px; flex: none; }
+.checkout-dishes li > div { min-width: 0; overflow-wrap: anywhere; }
+.checkout-dishes h3 { font-weight: 650; }
+.checkout-dishes p { color: var(--muted); font-size: .875rem; }
 .checkout-thumbs { display: flex; width: fit-content; }
 .checkout-thumbs .dish-photo { width: 40px; height: 42px; border-radius: 6px; }
 .demo-wallet, .checkout-warning, .order-feedback {
@@ -632,7 +638,7 @@ strong { font-weight: 700; }
 }
 
 .booking-controls { display: grid; gap: 16px; padding: 0; border: 0; min-width: 0; }
-.booking-mode, .booking-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.booking-mode { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .booking-mode { padding: 4px; border-radius: 16px; background: var(--card); }
 .booking-mode button, .booking-suggestions button { min-height: 44px; border-radius: 12px; font-weight: 650; }
 .booking-mode button[aria-pressed="true"] { color: white; background: var(--action); }

@@ -87,9 +87,8 @@ function CheckoutSession({
     [ready, setReady] = useState(false),
     [storageError, setStorageError] = useState(false);
   const [mode, setMode] = useState<FulfillmentType>("DINE_IN"),
-    [day, setDay] = useState(() => moscowDay(Date.now())),
     [time, setTime] = useState(""),
-    [duration, setDuration] = useState<number | null>(null),
+    [stayMinutes, setStayMinutes] = useState<string | null>(null),
     [submission, setSubmission] = useState<"new" | "recovery" | null>(null),
     [failure, setFailure] = useState("");
   const [price, setPrice] = useState<{
@@ -125,20 +124,29 @@ function CheckoutSession({
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   });
-  const today = moscowDay(Date.now());
+  const now = Date.now();
+  const today = moscowDay(now);
+  const expiredTime = Boolean(time && Date.parse(today + "T" + time + ":00+03:00") <= now);
   const availability = useQuery({
-    queryKey: ["own-orders", accountId, "availability", day, mode, time, duration],
+    queryKey: ["own-orders", accountId, "availability", today, mode, time],
     queryFn: ({ signal }) => auth.withAccount(accountId, (token) =>
-      loadAvailability(token, day, mode, time, duration, signal)),
-    enabled: active && day >= today && !intent && !storageError,
+      loadAvailability(token, today, mode, time, null, signal)),
+    enabled: active && !intent && !storageError,
     refetchInterval: 30000,
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
     retry: 1,
   });
-  const selected = time ? availability.data?.selection : null;
+  const selected = time && !expiredTime ? availability.data?.selection : null;
+  const maximumDuration = selected && mode === "DINE_IN"
+    ? Math.max(selected.duration_minutes ?? 0, ...selected.duration_options) : null;
+  const duration = maximumDuration === null ? null : Number(stayMinutes ?? maximumDuration);
+  const invalidDuration = duration !== null &&
+    (!Number.isInteger(duration) || duration < 1 || duration > (maximumDuration ?? 0));
+  const endTime = selected && duration && !invalidDuration
+    ? new Date(Date.parse(selected.start_time) + duration * 60_000).toISOString() : null;
   const suggestions = availability.data?.alternatives ?? [];
-  const bookingStamp = JSON.stringify([mode, selected?.start_time, selected?.duration_minutes]);
+  const bookingStamp = JSON.stringify([mode, selected?.start_time, duration]);
   const cartStamp = JSON.stringify(
     cart
       .map((line) => ({ menu_item_id: line.id, quantity: line.quantity }))
@@ -153,7 +161,8 @@ function CheckoutSession({
     cart.length > 0 &&
     total !== null &&
     selected &&
-    availability.isSuccess && !availability.isFetching && day >= today &&
+    !invalidDuration &&
+    availability.isSuccess && !availability.isFetching && moscowDay(selected.start_time) === today &&
     Date.parse(selected.start_time) > Date.now() &&
     !auth.busy;
   const paymentReady = wallet.isSuccess && !wallet.isFetching;
@@ -192,6 +201,7 @@ function CheckoutSession({
       setIntent(null);
       setPrice(null);
       setTime("");
+      setStayMinutes(null);
       onComplete(saved);
       onOrder(result.id, !recovering);
     } catch (error) {
@@ -243,6 +253,12 @@ function CheckoutSession({
   }
   function start(amount: number) {
     if (!valid || !paymentReady || lock.current) return;
+    if (Date.parse(selected.start_time) <= Date.now() ||
+      moscowDay(selected.start_time) !== moscowDay(Date.now())) {
+      setTime("");
+      setFailure("Выберите время на сегодня.");
+      return;
+    }
     try {
       const existing = readIntent(sessionStorage);
       if (existing) {
@@ -251,7 +267,7 @@ function CheckoutSession({
       }
       void send(createIntent(accountId, cart, {
         fulfillment_type: mode, start_time: selected.start_time,
-        duration_minutes: selected.duration_minutes,
+        duration_minutes: duration,
       }, amount), false);
     } catch {
       setStorageError(true);
@@ -352,53 +368,66 @@ function CheckoutSession({
               <div role="group" aria-label="Способ получения" className="booking-mode">
                 {(["DINE_IN", "TAKEAWAY"] as const).map((value) => (
                   <button key={value} type="button" aria-pressed={mode === value}
-                    onClick={() => { setMode(value); setDuration(null); setFailure(""); }}>
+                    onClick={() => { setMode(value); setStayMinutes(null); setFailure(""); }}>
                     {value === "DINE_IN" ? "В зале" : "С собой"}
                   </button>
                 ))}
               </div>
               <div className="booking-fields">
-                <label>Дата<input type="date" min={today} value={day}
-                  onChange={(e) => { setDay(e.target.value); setDuration(null); setFailure(""); }} /></label>
-                <label>{mode === "DINE_IN" ? "Начало визита" : "Время выдачи"}
+                <label>{mode === "DINE_IN" ? "Во сколько придёте?" : "Время выдачи"}
                   <input type="time" step="60" value={time}
-                    onChange={(e) => { setTime(e.target.value); setDuration(null); setFailure(""); }} /></label>
+                    onChange={(e) => { setTime(e.target.value); setStayMinutes(null); setFailure(""); }} /></label>
               </div>
-              {mode === "DINE_IN" && selected && (
-                <label>Время в зале<select value={selected.duration_minutes ?? ""}
-                  onChange={(e) => { setDuration(Number(e.target.value)); setFailure(""); }}>
-                  {selected.duration_options.map((n) => <option key={n} value={n}>{n} мин</option>)}
-                </select></label>
+              {maximumDuration !== null && (
+                <label>Время в зале, мин
+                  <input type="number" inputMode="numeric" min={1} max={maximumDuration} step={1}
+                    value={stayMinutes ?? maximumDuration} aria-invalid={invalidDuration}
+                    aria-describedby="stay-duration-limit"
+                    onChange={(e) => { setStayMinutes(e.target.value); setFailure(""); }} />
+                </label>
               )}
               <div aria-live="polite">
-                {day < today ? <p>Выберите сегодняшнюю или будущую дату.</p>
-                  : availability.isError ? <p role="alert">Не удалось проверить доступность.</p>
+                {availability.isError ? <p role="alert">Не удалось проверить доступность.</p>
+                  : expiredTime ? <p>Это время уже прошло. Выберите более позднее время на сегодня.</p>
                   : availability.isFetching ? <p>Проверяем время…</p>
-                  : selected ? <p className="booking-selection">{mode === "DINE_IN" ? "В зале" : "С собой"} · {pickupTime(selected.start_time, selected.end_time)} МСК</p>
+                  : selected ? <>
+                    {!invalidDuration && <p className="booking-selection">{mode === "DINE_IN" ? "В зале" : "С собой"} · {pickupTime(selected.start_time, endTime)} МСК</p>}
+                    {maximumDuration !== null && <p id="stay-duration-limit" className={invalidDuration ? "error-text" : undefined}>
+                      {invalidDuration ? `Укажите целое число от 1 до ${maximumDuration} мин.` : `В зале можно провести до ${maximumDuration} мин.`}
+                    </p>}
+                  </>
                   : time ? <p>Это время недоступно.</p>
                   : suggestions.length ? <p>Выберите ближайшее время или укажите своё.</p>
-                  : <p>На эту дату нет свободного времени. Выберите другой день.</p>}
+                  : <p>Сегодня свободного времени больше нет.</p>}
               </div>
-              {day >= today && availability.isSuccess && !selected && (
+              {availability.isSuccess && !selected && (
                 <div className="booking-suggestions" role="group" aria-label="Ближайшее свободное время">
                   {(availability.data.selection && !time ? [availability.data.selection, ...suggestions.filter(
                     (o) => o.start_time !== availability.data.selection?.start_time)] : suggestions).map((o) => (
                     <button key={o.start_time} type="button" onClick={() => {
-                      setDay(moscowDay(o.start_time)); setTime(moscowTime(o.start_time));
-                      setDuration(o.duration_minutes); setFailure("");
+                      setTime(moscowTime(o.start_time)); setStayMinutes(null); setFailure("");
                     }}>{moscowTime(o.start_time)}</button>
                   ))}
                 </div>
               )}
-              {duration !== null && !selected && mode === "DINE_IN" && <button className="text-button"
-                onClick={() => setDuration(null)}>Проверить другую длительность</button>}
-              {day >= today && <button className="text-button" disabled={availability.isFetching}
-                onClick={() => void availability.refetch()}>Обновить время</button>}
+              <button className="text-button" disabled={availability.isFetching}
+                onClick={() => void availability.refetch()}>Обновить время</button>
             </fieldset>
             {cart.length > 0 && (
               <section className="checkout-summary">
                 <h2>Ваш обед</h2>
-                <div>{summaryArt}<strong>{portionLabel(totalPortions(cart))} · {total === null ? "—" : money(total)}</strong></div>
+                <ul className="checkout-dishes">
+                  {cart.map((line) => {
+                    const item = items.find((entry) => entry.id === line.id);
+                    return <li key={line.id}>
+                      {item && <DishPhoto item={item} />}
+                      <div><h3>{item?.name ?? "Блюдо недоступно"}</h3>
+                        <p>{portionLabel(line.quantity)}{item && <> × {money(item.price)}</>}</p>
+                      </div>
+                    </li>;
+                  })}
+                </ul>
+                <div><span>Итого · {portionLabel(totalPortions(cart))}</span><strong>{total === null ? "—" : money(total)}</strong></div>
               </section>
             )}
           </>
@@ -409,7 +438,6 @@ function CheckoutSession({
           {wallet.data && (
             <>
               <p>Демобаланс <strong>{money(wallet.data.balance)}</strong></p>
-              {!wallet.data.checkout_payment_enabled && !wallet.isError && <p>Оплата не требуется</p>}
               {readiness > 0 && <p className="error-text">Не хватает {money(readiness)}. Обновите баланс после пополнения.</p>}
             </>
           )}

@@ -12,7 +12,6 @@ import {
   UserRound,
   Search,
   X,
-  Send,
   PackageCheck,
 
 
@@ -140,7 +139,7 @@ function LoginPanel({
     <main className="login-shell">
       <section className="login-card" aria-labelledby="login-title">
         <div className="brand-mark">
-          <Wing />
+          <img src="/mai-eda-logo.svg" width="42" height="42" alt="" />
         </div>
         <p className="eyebrow">МАИ · СТОЛОВАЯ</p>
         <h1 id="login-title">Вход для сотрудников</h1>
@@ -210,7 +209,7 @@ export default function Home() {
   const [section, setSection] = useState<"pickup" | "menu" | "intervals">("pickup");
   const [lastCatalogSection, setLastCatalogSection] = useState<"menu" | "intervals" | null>(null);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState<"all" | OrderStatus>("all");
   const [fresh, setFresh] = useState(false);
   const [live, setLive] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -475,9 +474,14 @@ export default function Home() {
     setSection(id);
     if (id !== "pickup") setLastCatalogSection(id);
   }
+  const filters = [
+    ["all", "Все заказы"], ["PENDING", "Ожидают обработки"],
+    ["PREPARING", "В работе"], ["READY", "Готовы к выдаче"],
+  ] as const;
   const shown = orders.filter(order =>
-    (filter === "all" || (filter === "ready" ? order.status === "READY" : order.status !== "READY")) &&
-    order.order_number.toLowerCase().includes(query.trim().toLowerCase()));
+    (filter === "all" || order.status === filter) &&
+    order.order_number.toLowerCase().includes(query.trim().toLowerCase())
+  ).sort((a, b) => pickupStart(a) - pickupStart(b) || a.order_number.localeCompare(b.order_number, undefined, { numeric: true }));
   const focused = orders.find(order => order.id === selected?.id);
   const action = focused && nextStatus(focused, role);
   function closeTicket() {
@@ -498,7 +502,7 @@ export default function Home() {
       const next=tabs[tabs.findIndex(tab=>tab.id===section)+(dx<0?1:-1)];
       if (next) navigate(next.id);
     }}>
-      <header className="counter-brand"><b><Send size={22}/> МАИ.Еда</b><span>Ледокол</span>
+      <header className="counter-brand"><img src="/mai-eda-logo.svg" width="36" height="36" alt="МАИ.Еда" /><span>Ледокол</span>
         <small role="status">{!fresh ? (lastUpdated ? "Данные устарели" : "Подключение…") : live ? "На связи" : "Восстанавливаем связь"}</small>
         <button aria-label="Профиль сотрудника" aria-expanded={profileOpen} onClick={()=>{setProfileOpen(true);profile.current?.showModal();}}><UserRound size={20}/></button>
       </header>
@@ -515,10 +519,14 @@ export default function Home() {
       <section hidden={section!=="pickup"}>
         <div className="counter-tools"><div><h1>{role==="COOK" ? "Заказы в работе" : role==="CASHIER" ? "Готовы к выдаче" : "Заказы"}</h1>
           <span>{lastUpdated ? "Обновлено в "+formatTime(lastUpdated.toISOString())+" МСК" : "Время московское"}</span></div>
-          {role==="ADMIN" && <select aria-label="Показать заказы" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Все заказы</option><option value="active">В работе</option><option value="ready">Готовы к выдаче</option></select>}
           <label><Search size={16}/><input type="search" aria-label="Поиск по номеру заказа" placeholder="Номер заказа" value={query} onChange={e=>setQuery(e.target.value)}/></label>
           <button disabled={loading} aria-label="Обновить очередь" onClick={()=>void queueRefresh.current?.request()}><RefreshCw size={17}/></button>
         </div>
+        {role !== "CASHIER" && <div className="order-filters" role="group" aria-label="Статус заказа">
+          {filters.filter(([value]) => role === "ADMIN" || value !== "READY").map(([value, label]) => (
+            <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>
+          ))}
+        </div>}
         {error && <div className="counter-warning" role="alert"><AlertCircle size={18}/>{error}<button onClick={()=>void queueRefresh.current?.request()}>Повторить</button></div>}
         {notice && <p className="counter-notice" role="status">{notice}</p>}
         <div className="pickup-layout" data-detail={Boolean(selected)}>
@@ -566,4 +574,8 @@ function DishThumb({id,token}:{id:string;token:string}) {
   return <img src={url} alt="" referrerPolicy="no-referrer" onError={()=>setUrl("/design/plate.svg")}/>;
 }
 
-function Wing() {return <Send aria-hidden="true" size={24}/>;}
+function pickupStart(order: Order) {
+  const time = order.start_time ?? order.slot_start_time;
+  const timestamp = time ? Date.parse(time) : NaN;
+  return Number.isFinite(timestamp) ? timestamp : Infinity;
+}

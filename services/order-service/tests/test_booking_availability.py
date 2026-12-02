@@ -60,3 +60,13 @@ def test_cutoff_uses_moscow_minute_even_when_now_is_utc():
     now = local(11, 59).astimezone(UTC)
     assert check(time(11, 59), 30, now=now).selection is None
     assert check(time(12, 0), 30, now=now).selection is not None
+
+
+def test_custom_whole_minutes_fit_the_actual_time_before_closing():
+    selection = check(time(14, 53), None).selection
+    assert selection is not None
+    assert max(selection.duration_options) == 7
+    custom = check(time(14, 53), 3).selection
+    assert custom is not None
+    assert custom.end_time == local(14, 56)
+    assert check(time(14, 53), 8).selection is None

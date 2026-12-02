@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useState } from "react";
 import { CheckoutPanel, OrderPanel } from "@/components/order-workspace";
+import type { MenuItem } from "@/lib/menu";
 import {
   JOURNAL_KEY,
   createIntent,
@@ -70,21 +71,24 @@ function fixture(body: Record<string, unknown>, owner = state.userId) {
     ],
   };
 }
-function Harness() {
-  const [cart, setCart] = useState([{ id: dish, quantity: 1 }]);
+function Harness({ menu = [] }: { menu?: MenuItem[] }) {
+  const [cart, setCart] = useState(menu.length
+    ? menu.map((item, index) => ({ id: item.id, quantity: index + 1 }))
+    : [{ id: dish, quantity: 1 }]);
   const [order, setOrder] = useState<{ id: string; accepted: boolean } | null>(null);
   return (
     <QueryClientProvider client={client}>
       <div hidden={Boolean(order)}><CheckoutPanel
         active={!order}
-        items={[]}
+        items={menu}
         onBack={() => {}}
         onHistory={() => {}}
         onMenu={() => {}}
         onOrder={(id, accepted) => setOrder({ id, accepted })}
         onJournal={() => {}}
         cart={cart}
-        total={cart.length ? 14500 : 0}
+        total={menu.length ? cart.reduce((sum, line, index) => sum + line.quantity * menu[index].price, 0)
+          : cart.length ? 14500 : 0}
         onComplete={(intent) => {
           complete(intent);
           setCart([]);
@@ -95,6 +99,7 @@ function Harness() {
   );
 }
 beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2099-11-04T08:00:00Z"));
   sessionStorage.clear();
   state.userId = accountA;
   mode = "normal";
@@ -202,9 +207,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 async function selectSlot() {
-  fireEvent.change(await screen.findByLabelText("Дата"), { target: { value: "2099-11-04" } });
   await userEvent.click(await screen.findByRole("button", { name: "12:00" }));
-  await screen.findByText("В зале · 12:00–12:30 МСК");
+  await screen.findByText("В зале · 12:00–12:45 МСК");
 }
 async function submit() {
   await selectSlot();
@@ -212,6 +216,19 @@ async function submit() {
     screen.getByRole("button", { name: /Подтвердить · 145/ }),
   );
 }
+
+test("checkout lists the name, quantity, and unit price of each dish", async () => {
+  const category_id = "20000000-0000-4000-8000-000000000001";
+  render(<Harness menu={[
+    { id: dish, category_id, name: "Суп", price: 14500, description: null, is_available: true, image_url: null },
+    { id: "10000000-0000-4000-8000-000000000002", category_id, name: "Компот", price: 4500, description: null, is_available: true, image_url: null },
+  ]} />);
+  const soup = (await screen.findByRole("heading", { name: "Суп" })).closest("li")!;
+  const compote = screen.getByRole("heading", { name: "Компот" }).closest("li")!;
+  expect(within(soup).getByText("1 порция × 145 ₽")).toBeTruthy();
+  expect(within(compote).getByText("2 порции × 45 ₽")).toBeTruthy();
+  expect(screen.getByText("235 ₽")).toBeTruthy();
+});
 
 test("unknown ACK survives remount and resolves the original intent with current REST state", async () => {
   mode = "lost";
@@ -432,23 +449,29 @@ test("checkout conflict refreshes the same minute and offers the nearest availab
   expect(postCalls).toHaveLength(1);
   mode = "normal";
   await userEvent.click(await screen.findByRole("button", { name: "12:01" }));
-  await screen.findByText("В зале · 12:01–12:31 МСК");
+  await screen.findByText("В зале · 12:01–12:46 МСК");
   await userEvent.click(screen.getByRole("button", { name: /Подтвердить · 145/ }));
   await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
   expect(postCalls[1].key).not.toBe(postCalls[0].key);
 });
-test("editable minute and supported duration reach checkout and the dine-in ticket", async () => {
+test("today's pickup accepts a custom duration up to the available maximum", async () => {
   render(<Harness />);
   await selectSlot();
-  fireEvent.change(screen.getByLabelText("Начало визита"), { target: { value: "12:17" } });
-  await screen.findByText("В зале · 12:17–12:47 МСК");
-  expect(screen.getByRole<HTMLSelectElement>("combobox").value).toBe("30");
-  await userEvent.selectOptions(screen.getByRole("combobox"), "45");
+  expect(screen.queryByLabelText("Дата")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Во сколько придёте?"), { target: { value: "12:17" } });
   await screen.findByText("В зале · 12:17–13:02 МСК");
+  expect(screen.getByText("В зале можно провести до 45 мин.")).toBeTruthy();
+  const stay = screen.getByRole("spinbutton", { name: "Время в зале, мин" });
+  fireEvent.change(stay, { target: { value: "46" } });
+  expect(screen.getByText("Укажите целое число от 1 до 45 мин.")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: /Подтвердить · 145/ }).disabled).toBe(true);
+  fireEvent.change(stay, { target: { value: "27" } });
+  await screen.findByText("В зале · 12:17–12:44 МСК");
   await userEvent.click(screen.getByRole("button", { name: /Подтвердить · 145/ }));
   const ticket = await screen.findByRole("article", { name: "Талон заказа" });
   await within(ticket).findByText("В зале · Время визита");
-  expect(within(ticket).getByText("12:17–13:02")).toBeTruthy();
+  expect(within(ticket).getByText("12:17–12:44")).toBeTruthy();
+  expect(JSON.parse(postCalls[0].body)).toMatchObject({ duration_minutes: 27 });
 });
 test("takeaway has one pickup time on its ticket and the customer sees the designated demo balance", async () => {
   walletBalance = 200000;
