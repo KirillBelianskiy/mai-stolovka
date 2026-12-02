@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
@@ -45,8 +46,18 @@ def setup_template(client, private, *, capacity=1):
 def test_last_seat_concurrency_takeaway_and_back_to_back(integration_client, auth_keys):
     client, private = integration_client, auth_keys[0]
     start, body, _, _, _ = setup_template(client, private)
+    # Distinct dishes and wallets let transactions reach the booking lock independently.
+    second_item = uuid4()
+    client.app.state.menu.dishes[second_item] = DishSnapshot(second_item, "Салат", 12000)
+    second = {**body, "items": [{"menu_item_id": str(second_item), "quantity": 1}]}
+    start_gate = Barrier(2, timeout=5)
+
+    def checkout(payload):
+        start_gate.wait()
+        return submit(client, payload, auth(private))
+
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(lambda _: submit(client, body, auth(private)), range(2)))
+        results = list(pool.map(checkout, [body, second]))
     assert sorted(result.status_code for result in results) == [201, 409]
     rejected = next(result.json() for result in results if result.status_code == 409)
     assert rejected["detail"]["code"] == "BOOKING_UNAVAILABLE"
