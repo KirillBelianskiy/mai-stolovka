@@ -1,3 +1,4 @@
+from datetime import date, time
 from typing import Annotated
 from uuid import UUID
 
@@ -8,7 +9,10 @@ from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.sql.elements import ColumnElement
 
 from order_service.api.dependencies import Claims, Session
+from order_service.application.availability import availability
 from order_service.application.schemas import (
+    AvailabilityRead,
+    FulfillmentType,
     OrderCreate,
     OrderPage,
     OrderRead,
@@ -99,6 +103,28 @@ async def history(
     )
     return OrderPage(
         items=[view(order) for order in rows], total=total or 0, limit=limit, offset=offset
+    )
+
+
+@router.get("/availability", response_model=AvailabilityRead)
+async def booking_availability(
+    client: Client,
+    db: Session,
+    business_date: Annotated[date, Query(alias="date")],
+    fulfillment_type: FulfillmentType,
+    local_time: Annotated[
+        str | None, Query(alias="time", pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    ] = None,
+    duration_minutes: Annotated[int | None, Query(ge=1, le=1440)] = None,
+) -> AvailabilityRead:
+    if fulfillment_type == "TAKEAWAY" and duration_minutes is not None:
+        raise HTTPException(422, "Takeaway does not have a dining duration")
+    return await availability(
+        db,
+        business_date,
+        fulfillment_type,
+        time.fromisoformat(local_time) if local_time else None,
+        duration_minutes,
     )
 
 

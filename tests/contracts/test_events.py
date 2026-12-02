@@ -45,6 +45,13 @@ class EventContractTests(unittest.TestCase):
 
 
 class OrderPayloadTests(unittest.TestCase):
+    def test_flexible_order_events_can_have_no_legacy_slot(self) -> None:
+        for path in (EVENTS / "examples").glob("*.json"):
+            with self.subTest(path=path.name):
+                example = json.loads(path.read_text())
+                example["payload"]["slot_id"] = None
+                VALIDATOR.validate(example)
+
     def test_created_payload_cannot_claim_ready_or_omit_owner(self) -> None:
         example = json.loads((EVENTS / "examples/order_created.json").read_text())
         candidate = copy.deepcopy(example)

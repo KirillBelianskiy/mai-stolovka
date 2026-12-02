@@ -39,6 +39,12 @@ const mime = {
   ".json": "application/json",
   ".ico": "image/x-icon",
 };
+const previewUser = {
+  id: "30000000-0000-4000-8000-000000000001", telegram_id: null,
+  username: "preview", full_name: "Анна", role: "CLIENT", created_at: "2026-01-01T00:00:00Z",
+};
+const previewOrders = new Map();
+const previewKeys = new Map();
 const lostCheckoutKeys = new Set();
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, "http://127.0.0.1");
@@ -119,6 +125,58 @@ const server = createServer(async (request, response) => {
     if (scenario === "slow")
       await new Promise((resolve) => setTimeout(resolve, 2200));
     if (scenario === "error") return json({ detail: "Synthetic outage" }, 503);
+    if (scenario === "booking") {
+      if (url.pathname === "/api/v1/users/auth/session") return json({
+        access_token: "synthetic-preview", token_type: "bearer", expires_in: 900, user: previewUser,
+      });
+      if (url.pathname === "/api/v1/users/me") return json(previewUser);
+      if (url.pathname === "/api/v1/orders/wallet") return json({
+        user_id: previewUser.id, balance: 200000, currency: "RUB", demo: true, checkout_payment_enabled: false,
+      });
+      if (url.pathname === "/api/v1/orders/availability") {
+        const date = url.searchParams.get("date"), mode = url.searchParams.get("fulfillment_type");
+        const minute = url.searchParams.get("time");
+        const duration = mode === "TAKEAWAY" ? null : Number(url.searchParams.get("duration_minutes") ?? 30);
+        function option(time) {
+          const start = new Date(date + "T" + time + ":00+03:00");
+          return {
+            start_time: start.toISOString(), end_time: duration ? new Date(+start + duration * 60000).toISOString() : null,
+            duration_minutes: duration, duration_options: duration ? [15, 30, 45, 60] : [],
+          };
+        }
+        return json({ date, fulfillment_type: mode, selection: minute ? option(minute) : null,
+          alternatives: ["12:15", "12:30", "12:45"].map(option) });
+      }
+      if (url.pathname === "/api/v1/orders/" && request.method === "POST") {
+        const key = request.headers["idempotency-key"];
+        if (previewKeys.has(key)) return json(previewKeys.get(key), 201);
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const body = JSON.parse(Buffer.concat(chunks).toString());
+        const now = new Date().toISOString(), id = crypto.randomUUID();
+        const end = body.duration_minutes ? new Date(Date.parse(body.start_time) + body.duration_minutes * 60000).toISOString() : null;
+        const order = {
+          id, user_id: previewUser.id, order_number: "MAI-" + String(previewOrders.size + 142).padStart(6, "0"),
+          fulfillment_type: body.fulfillment_type, start_time: body.start_time, end_time: end,
+          slot_id: null, slot_start_time: body.start_time, slot_end_time: end ?? body.start_time,
+          total_amount: body.expected_total_amount, status: "PENDING", payment_status: "NOT_REQUIRED",
+          version: 1, created_at: now, updated_at: now,
+          items: body.items.map((line) => {
+            const item = items.find((item) => item.id === line.menu_item_id);
+            return { ...line, id: crypto.randomUUID(), name_at_moment: item.name, price_at_moment: item.price };
+          }),
+        };
+        previewOrders.set(id, order);
+        previewKeys.set(key, order);
+        return json(order, 201);
+      }
+      if (url.pathname === "/api/v1/orders/") {
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        return json({ items: [...previewOrders.values()].reverse().slice(offset, offset + 10), total: previewOrders.size, limit: 10, offset });
+      }
+      const order = previewOrders.get(url.pathname.split("/").at(-1));
+      if (order) return json(order);
+    }
     if (url.pathname === "/api/v1/menu/categories") return json(categories);
     if (url.pathname === "/api/v1/menu/items") {
       const all =

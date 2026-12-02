@@ -71,6 +71,15 @@ function formatTime(value: string, includeDate = false): string {
   }).format(new Date(value));
 }
 
+function bookingLabel(order: Order): string {
+  const start = order.start_time ?? order.slot_start_time;
+  const end = order.end_time ?? order.slot_end_time;
+  const time = start ? formatTime(start, true) : "Время уточняется";
+  if (order.fulfillment_type === "TAKEAWAY") return "С собой · " + time;
+  const interval = end ? time + "–" + formatTime(end) : time;
+  return order.fulfillment_type === "DINE_IN" ? "В зале · " + interval : interval;
+}
+
 function formatMoney(kopecks: number): string {
   return new Intl.NumberFormat("ru-RU", {
     style: "currency",
@@ -515,7 +524,7 @@ export default function Home() {
         <div className="pickup-layout" data-detail={Boolean(selected)}>
           <section className="pickup-board" aria-label="Очередь заказов">
             {shown.map(order=><button className="pickup-tile" key={order.id} ref={node=>{if(node) tiles.current.set(order.id,node);else tiles.current.delete(order.id);}} aria-pressed={selected?.id===order.id} onClick={()=>setSelected(order)}>
-              <OrderArt status={order.status}/><strong>{order.order_number}</strong><div><span>{STATUS_LABELS[order.status]}</span><time>{formatTime(order.slot_start_time,true)}–{formatTime(order.slot_end_time)}</time></div>
+              <OrderArt status={order.status}/><strong>{order.order_number}</strong><div><span>{STATUS_LABELS[order.status]}</span><time>{bookingLabel(order)}</time></div>
             </button>)}
             {!shown.length && <p role="status">{error ? "Очередь недоступна" : !lastUpdated || loading ? "Загружаем очередь…" : query ? "Заказ с таким номером не найден." : "Нет заказов в этом разделе."}</p>}
             {total>orders.length && <p>Показано {orders.length} из {total} заказов.</p>}
@@ -524,7 +533,7 @@ export default function Home() {
             <header><b>Состав заказа</b><button aria-label="Закрыть заказ" onClick={closeTicket}><X size={18}/></button></header>
             {focused ? <>
               <OrderArt status={focused.status}/><span>{STATUS_LABELS[focused.status]}</span><h2>{focused.order_number}</h2>
-              <p>{formatTime(focused.slot_start_time,true)}–{formatTime(focused.slot_end_time)} МСК</p>
+              <p>{bookingLabel(focused)} МСК</p>
               <ul>{focused.items.map(item=><li key={item.id}><DishThumb key={item.menu_item_id} id={item.menu_item_id} token={session.token}/><b>{item.name_at_moment}</b><small>{item.quantity} ×</small><strong>{formatMoney(item.price_at_moment*item.quantity)}</strong></li>)}</ul>
               <p>{focused.payment_status==="DEMO_PAID" ? "Оплачено с демонстрационного баланса" : focused.payment_status==="DEMO_REFUNDED" ? "Демонстрационные средства возвращены" : focused.payment_status==="NOT_REQUIRED" ? "Оплата не требуется" : "Данные об оплате не получены"}</p>
               <footer><div>Итого <strong>{formatMoney(focused.total_amount)}</strong></div>

@@ -2,13 +2,12 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
-  useInfiniteQuery,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Check, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import {
-  BottomAction, CAMPUS, ScreenHeader, Sheet, moscowDate, moscowDay,
+  BottomAction, CAMPUS, ScreenHeader, Sheet, moscowDate, moscowDay, moscowTime,
   pickupTime, portionLabel, totalPortions,
 } from "@/components/customer-ui";
 import { DishPhoto } from "@/components/dish-photo";
@@ -18,7 +17,7 @@ import {
   persistIntent,
   readIntent,
   removeIntent,
-  type CheckoutIntent,
+  type CheckoutIntent, type FulfillmentType,
 } from "@/lib/checkout";
 import { loadItem, money, type CartLine, type MenuItem } from "@/lib/menu";
 import {
@@ -27,7 +26,7 @@ import {
   createOrder,
   loadOrder,
   loadOrders,
-  loadSlots,
+  loadAvailability,
   loadWallet,
   paymentLabel,
   orderFailure,
@@ -49,6 +48,7 @@ type CheckoutProps = {
   onJournal: (present: boolean) => void;
 };
 const knownRejections = new Set([
+  "BOOKING_UNAVAILABLE",
   "PRICE_CHANGED",
   "SLOT_FULL",
   "SLOT_CLOSED",
@@ -86,19 +86,19 @@ function CheckoutSession({
   const [intent, setIntent] = useState<CheckoutIntent | null>(null),
     [ready, setReady] = useState(false),
     [storageError, setStorageError] = useState(false);
-  const [slotId, setSlotId] = useState(""),
+  const [mode, setMode] = useState<FulfillmentType>("DINE_IN"),
+    [day, setDay] = useState(() => moscowDay(Date.now())),
+    [time, setTime] = useState(""),
+    [duration, setDuration] = useState<number | null>(null),
     [submission, setSubmission] = useState<"new" | "recovery" | null>(null),
     [failure, setFailure] = useState("");
   const [price, setPrice] = useState<{
       total: number;
       cart: string;
-      slot: string;
+      booking: string;
       previous: number;
     } | null>(null),
-    [ticket, setTicket] = useState<string | null>(null),
-    [slotRejection, setSlotRejection] = useState<{ title: string; time: string; message: string } | null>(null);
-  const [focusSlots, setFocusSlots] = useState(false);
-  const slotHeading = useRef<HTMLHeadingElement>(null);
+    [ticket, setTicket] = useState<string | null>(null);
   const recoveryHeading = useRef<HTMLHeadingElement>(null);
   const [clearWarning, setClearWarning] = useState(false);
   const busy = submission !== null;
@@ -125,28 +125,27 @@ function CheckoutSession({
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   });
-  const slots = useInfiniteQuery({
-    queryKey: ["own-orders", accountId, "slots"],
-    initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) =>
-      auth.withAccount(accountId, (t) => loadSlots(t, pageParam, signal)),
-    getNextPageParam: (last, pages) =>
-      last.length === 50 ? pages.length * 50 : undefined,
+  const today = moscowDay(Date.now());
+  const availability = useQuery({
+    queryKey: ["own-orders", accountId, "availability", day, mode, time, duration],
+    queryFn: ({ signal }) => auth.withAccount(accountId, (token) =>
+      loadAvailability(token, day, mode, time, duration, signal)),
+    enabled: active && day >= today && !intent && !storageError,
+    refetchInterval: 30000,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
     retry: 1,
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
   });
-  const choices = [
-    ...new Map(slots.data?.pages.flat().map((s) => [s.id, s]) ?? []).values(),
-  ];
-  const selected = choices.find((s) => s.id === slotId);
+  const selected = time ? availability.data?.selection : null;
+  const suggestions = availability.data?.alternatives ?? [];
+  const bookingStamp = JSON.stringify([mode, selected?.start_time, selected?.duration_minutes]);
   const cartStamp = JSON.stringify(
     cart
       .map((line) => ({ menu_item_id: line.id, quantity: line.quantity }))
       .sort((a, b) => a.menu_item_id.localeCompare(b.menu_item_id)),
   );
   const priceApplicable =
-    price && price.cart === cartStamp && price.slot === slotId;
+    price && price.cart === cartStamp && price.booking === bookingStamp;
   const valid =
     ready &&
     !storageError &&
@@ -154,7 +153,7 @@ function CheckoutSession({
     cart.length > 0 &&
     total !== null &&
     selected &&
-    selected.remaining_capacity > 0 &&
+    availability.isSuccess && !availability.isFetching && day >= today &&
     Date.parse(selected.start_time) > Date.now() &&
     !auth.busy;
   const paymentReady = wallet.isSuccess && !wallet.isFetching;
@@ -163,7 +162,6 @@ function CheckoutSession({
     lock.current = true;
     setSubmission(recovering ? "recovery" : "new");
     setFailure("");
-    setSlotRejection(null);
     let attempted = false;
     try {
       if (saved.account_id !== accountId)
@@ -193,7 +191,7 @@ function CheckoutSession({
       }
       setIntent(null);
       setPrice(null);
-      setSlotId("");
+      setTime("");
       onComplete(saved);
       onOrder(result.id, !recovering);
     } catch (error) {
@@ -224,24 +222,15 @@ function CheckoutSession({
               total: error.totalAmount,
               previous: saved.body.expected_total_amount,
               cart: JSON.stringify(saved.body.items),
-              slot: saved.body.slot_id,
+              booking: bookingStamp,
             });
-          if (error.code === "SLOT_FULL" || error.code === "SLOT_CLOSED" || error.code === "SLOT_NOT_FOUND") {
-            const rejected = choices.find((slot) => slot.id === saved.body.slot_id);
-            setSlotRejection({
-              title: error.code === "SLOT_FULL" ? "Время уже занято" : "Время уже недоступно",
-              time: rejected ? pickupTime(rejected.start_time, rejected.end_time) : "",
-              message: orderFailure(error),
-            });
-            setSlotId("");
-            setPrice(null);
-          }
+          if (error.code === "BOOKING_UNAVAILABLE") setPrice(null);
         } catch {
           setStorageError(true);
         }
       }
       setFailure(orderFailure(error));
-      void slots.refetch();
+      void availability.refetch();
     } finally {
       lock.current = false;
       if (mounted.current) {
@@ -260,7 +249,10 @@ function CheckoutSession({
         setIntent(existing);
         return;
       }
-      void send(createIntent(accountId, cart, slotId, amount), false);
+      void send(createIntent(accountId, cart, {
+        fulfillment_type: mode, start_time: selected.start_time,
+        duration_minutes: selected.duration_minutes,
+      }, amount), false);
     } catch {
       setStorageError(true);
       setFailure(
@@ -289,28 +281,16 @@ function CheckoutSession({
   }
 
   useLayoutEffect(() => {
-    if (active && (slotRejection || priceApplicable)) recoveryHeading.current?.focus();
-  }, [active, slotRejection, priceApplicable]);
-  useLayoutEffect(() => {
-    if (active && focusSlots && !slots.isFetching) {
-      slotHeading.current?.focus();
-      setFocusSlots(false);
-    }
-  }, [active, focusSlots, slots.isFetching]);
+    if (active && priceApplicable) recoveryHeading.current?.focus();
+  }, [active, priceApplicable]);
 
   const showIntent = intent && submission !== "new";
   const recoveringIntent = showIntent && intent.account_id === accountId;
-  const groups = new Map<string, typeof choices>();
-  for (const slot of choices) {
-    const day = moscowDay(slot.start_time);
-    groups.set(day, [...(groups.get(day) ?? []), slot]);
-  }
-  const firstDay = choices[0]?.start_time;
   const readiness = wallet.data?.checkout_payment_enabled && total !== null
     ? Math.max(0, (priceApplicable ? price.total : total) - wallet.data.balance)
     : 0;
-  const recovery = slotRejection || priceApplicable;
-  const heading = recovery || showIntent || storageError ? "Оформление" : "Когда заберёте?";
+  const recovery = priceApplicable;
+  const heading = recovery || showIntent || storageError ? "Оформление" : "Как получите заказ?";
   const summaryArt = (
     <div className="checkout-thumbs">
       {items.slice(0, 3).map((item) => <DishPhoto key={item.id} item={item} />)}
@@ -323,7 +303,7 @@ function CheckoutSession({
         <ScreenHeader onBack={onBack} />
         <h1 id="checkout-heading">{heading}</h1>
         {!recovery && !showIntent && !storageError && (
-          <p>{firstDay && groups.size === 1 ? moscowDate(firstDay) + " · " : ""}время московское</p>
+          <p>{CAMPUS} · Время московское</p>
         )}
       </div>
       <div className="screen-content checkout-content">
@@ -349,16 +329,6 @@ function CheckoutSession({
               Очистить данные с предупреждением
             </button>
           </div>
-        ) : slotRejection ? (
-          <div className="checkout-recovery">
-            <h2 ref={recoveryHeading} tabIndex={-1}>{slotRejection.title}</h2>
-            <p>Корзина сохранена.</p>
-            {summaryArt}
-            <div className="recovery-totals">
-              {slotRejection.time && <p className="rejected-time">{slotRejection.time}</p>}
-              <p>{slotRejection.message}</p>
-            </div>
-          </div>
         ) : priceApplicable ? (
           <div className="checkout-recovery">
             <h2 ref={recoveryHeading} tabIndex={-1}>Цена изменилась</h2>
@@ -371,62 +341,60 @@ function CheckoutSession({
             {!valid && (
               <button className="text-button" onClick={() => {
                 setPrice(null);
-                setSlotId("");
-                setFocusSlots(true);
-                void slots.refetch();
+                void availability.refetch();
               }}>Выбрать другое время</button>
             )}
           </div>
         ) : (
           <>
-            <h2 className="sr-only" ref={slotHeading} tabIndex={-1}>Интервалы выдачи</h2>
-            {slots.isPending && <p role="status">Загружаем время выдачи…</p>}
-            {slots.isError && (
-              <p role="alert">
-                Не удалось обновить время.{" "}
-                <button className="text-button" onClick={() => void slots.refetch()}>Повторить загрузку</button>
-              </p>
-            )}
-            {!slots.isPending && !slots.isError && choices.length === 0 && (
-              <p>Пока нет доступного времени. Проверьте позже.</p>
-            )}
-            <div role="group" aria-label="Интервалы выдачи">
-              {[...groups].map(([day, slotsForDay]) => (
-                <div className="slot-group" key={day}>
-                  {groups.size > 1 && <h3>{moscowDate(slotsForDay[0].start_time)}</h3>}
-                  {slotsForDay.map((slot) => {
-                    const expired = Date.parse(slot.start_time) <= Date.now();
-                    const full = slot.remaining_capacity <= 0;
-                    const picked = slot.id === slotId && !expired && !full;
-                    const interval = pickupTime(slot.start_time, slot.end_time);
-                    const availability = expired ? "Приём заказов завершён" : full ? "Мест нет" : picked ? "Выбрано" : "Есть места";
-                    return (
-                      <button key={slot.id} type="button" className="pickup-slot" data-full={full && !expired} aria-pressed={picked} aria-label={interval + " · " + availability}
-                        disabled={busy || auth.busy || expired || full}
-                        onClick={() => {
-                          setSlotId(slot.id);
-                          setPrice(null);
-                          setFailure("");
-                        }}>
-                        <span>
-                          <strong>{interval}</strong>
-                          <small>{availability}</small>
-                        </span>
-                        {(!full || expired) && <span className="slot-indicator" aria-hidden="true">{picked && <Check size={15} />}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
-            </div>
-            <div className="slot-actions">
-              <button className="text-button" disabled={slots.isFetching || busy}
-                onClick={() => void slots.refetch()}>Обновить время</button>
-              {slots.hasNextPage && (
-                <button className="text-button" disabled={slots.isFetching || busy}
-                  onClick={() => void slots.fetchNextPage()}>Ещё интервалы</button>
+            <fieldset className="booking-controls" disabled={busy || auth.busy}>
+              <legend className="sr-only">Способ получения и время</legend>
+              <div role="group" aria-label="Способ получения" className="booking-mode">
+                {(["DINE_IN", "TAKEAWAY"] as const).map((value) => (
+                  <button key={value} type="button" aria-pressed={mode === value}
+                    onClick={() => { setMode(value); setDuration(null); setFailure(""); }}>
+                    {value === "DINE_IN" ? "В зале" : "С собой"}
+                  </button>
+                ))}
+              </div>
+              <div className="booking-fields">
+                <label>Дата<input type="date" min={today} value={day}
+                  onChange={(e) => { setDay(e.target.value); setDuration(null); setFailure(""); }} /></label>
+                <label>{mode === "DINE_IN" ? "Начало визита" : "Время выдачи"}
+                  <input type="time" step="60" value={time}
+                    onChange={(e) => { setTime(e.target.value); setDuration(null); setFailure(""); }} /></label>
+              </div>
+              {mode === "DINE_IN" && selected && (
+                <label>Время в зале<select value={selected.duration_minutes ?? ""}
+                  onChange={(e) => { setDuration(Number(e.target.value)); setFailure(""); }}>
+                  {selected.duration_options.map((n) => <option key={n} value={n}>{n} мин</option>)}
+                </select></label>
               )}
-            </div>
+              <div aria-live="polite">
+                {day < today ? <p>Выберите сегодняшнюю или будущую дату.</p>
+                  : availability.isError ? <p role="alert">Не удалось проверить доступность.</p>
+                  : availability.isFetching ? <p>Проверяем время…</p>
+                  : selected ? <p className="booking-selection">{mode === "DINE_IN" ? "В зале" : "С собой"} · {pickupTime(selected.start_time, selected.end_time)} МСК</p>
+                  : time ? <p>Это время недоступно.</p>
+                  : suggestions.length ? <p>Выберите ближайшее время или укажите своё.</p>
+                  : <p>На эту дату нет свободного времени. Выберите другой день.</p>}
+              </div>
+              {day >= today && availability.isSuccess && !selected && (
+                <div className="booking-suggestions" role="group" aria-label="Ближайшее свободное время">
+                  {(availability.data.selection && !time ? [availability.data.selection, ...suggestions.filter(
+                    (o) => o.start_time !== availability.data.selection?.start_time)] : suggestions).map((o) => (
+                    <button key={o.start_time} type="button" onClick={() => {
+                      setDay(moscowDay(o.start_time)); setTime(moscowTime(o.start_time));
+                      setDuration(o.duration_minutes); setFailure("");
+                    }}>{moscowTime(o.start_time)}</button>
+                  ))}
+                </div>
+              )}
+              {duration !== null && !selected && mode === "DINE_IN" && <button className="text-button"
+                onClick={() => setDuration(null)}>Проверить другую длительность</button>}
+              {day >= today && <button className="text-button" disabled={availability.isFetching}
+                onClick={() => void availability.refetch()}>Обновить время</button>}
+            </fieldset>
             {cart.length > 0 && (
               <section className="checkout-summary">
                 <h2>Ваш обед</h2>
@@ -462,12 +430,6 @@ function CheckoutSession({
             <button className="primary-button" disabled={busy || auth.busy} onClick={() => void send(intent, true)}>
               {busy ? "Проверяем результат…" : "Восстановить исходный заказ"}
             </button>
-          ) : slotRejection ? (
-            <button className="primary-button" onClick={() => {
-              setSlotRejection(null);
-              setFailure("");
-              setFocusSlots(true);
-            }}>Выбрать другое время</button>
           ) : ready && !storageError && !showIntent ? (
             <button className="primary-button" disabled={!valid || !paymentReady || busy}
               onClick={() => {
@@ -582,7 +544,7 @@ function OrderHistory({ accountId, active, onBack, onMenu, onOrder }: HistoryPro
                   <strong>{money(order.total_amount)}</strong>
                   <ChevronRight size={17} aria-hidden="true" />
                 </span>
-                <span className="history-composition">{order.items.map((item) => item.name_at_moment).join(", ")}</span>
+                <span className="history-composition">{order.fulfillment_type === "DINE_IN" ? "В зале · " : order.fulfillment_type === "TAKEAWAY" ? "С собой · " : ""}{order.items.map((item) => item.name_at_moment).join(", ")}</span>
               </button>
             ))}
           </section>
@@ -597,7 +559,7 @@ function OrderHistory({ accountId, active, onBack, onMenu, onOrder }: HistoryPro
                   <span>{money(order.total_amount)}</span>
                   <ChevronRight size={17} aria-hidden="true" />
                 </span>
-                <small>{moscowDate(order.slot_start_time)} · {pickupTime(order.slot_start_time, order.slot_end_time)} · {STATUS_LABELS[order.status]}</small>
+                <small>{order.fulfillment_type === "DINE_IN" ? "В зале · " : order.fulfillment_type === "TAKEAWAY" ? "С собой · " : ""}{moscowDate(order.slot_start_time)} · {pickupTime(order.slot_start_time, order.slot_end_time)} · {STATUS_LABELS[order.status]}</small>
               </button>
             ))}
           </section>
@@ -731,7 +693,7 @@ function OrderTicket({ accountId, id, accepted, onMenu, onBack }: OrderViewProps
       </div>
       <div className="screen-content ticket-content">
         <div className="pickup-label">
-          <span>Время выдачи</span>
+          <span>{order?.fulfillment_type === "DINE_IN" ? "В зале · Время визита" : order?.fulfillment_type === "TAKEAWAY" ? "С собой · Время выдачи" : "Время выдачи"}</span>
           <button className="text-button" disabled={detail.isFetching || busy}
             onClick={() => void detail.refetch()}>Обновить</button>
         </div>

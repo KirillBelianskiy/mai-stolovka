@@ -1,5 +1,5 @@
 import { AuthApiError } from "./auth.ts";
-import type { CheckoutIntent } from "./checkout";
+import type { CheckoutIntent, FulfillmentType } from "./checkout";
 
 const MAX = 2 ** 31 - 1;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -31,9 +31,10 @@ export type Order = {
   id: string;
   order_number: string;
   user_id: string;
-  slot_id: string;
+  slot_id: string | null;
+  fulfillment_type: FulfillmentType | null;
   slot_start_time: string;
-  slot_end_time: string;
+  slot_end_time: string | null;
   status: OrderStatus;
   payment_status: PaymentStatus;
   total_amount: number;
@@ -54,13 +55,11 @@ export type OrderPage = {
   offset: number;
   limit: number;
 };
-export type Slot = {
-  id: string;
+export type BookingOption = {
   start_time: string;
-  end_time: string;
-  capacity: number;
-  current_orders: number;
-  remaining_capacity: number;
+  end_time: string | null;
+  duration_minutes: number | null;
+  duration_options: number[];
 };
 export class OrderApiError extends AuthApiError {
   readonly code: string | null;
@@ -141,15 +140,19 @@ export function decodeOrder(value: unknown, accountId: string): Order {
     new Set(items.map((i) => i.menu_item_id)).size !== items.length
   )
     throw new Error("Invalid order total");
-  const start = date(row.slot_start_time),
-    end = date(row.slot_end_time);
-  if (Date.parse(start) >= Date.parse(end))
-    throw new Error("Invalid slot interval");
+  const mode = row.fulfillment_type ?? null;
+  if (mode !== null && mode !== "DINE_IN" && mode !== "TAKEAWAY")
+    throw new Error("Invalid fulfillment type");
+  const start = date(row.start_time ?? row.slot_start_time);
+  const end = mode === "TAKEAWAY" ? null : date(row.end_time ?? row.slot_end_time);
+  if (end && Date.parse(start) >= Date.parse(end))
+    throw new Error("Invalid booking interval");
   return {
     id: uuid(row.id),
     order_number: text(row.order_number, 64),
     user_id: uuid(row.user_id),
-    slot_id: uuid(row.slot_id),
+    slot_id: row.slot_id == null ? null : uuid(row.slot_id),
+    fulfillment_type: mode,
     slot_start_time: start,
     slot_end_time: end,
     status: row.status as OrderStatus,
@@ -230,8 +233,15 @@ export async function createOrder(
   const actual = order.items
     .map((i) => ({ menu_item_id: i.menu_item_id, quantity: i.quantity }))
     .sort((a, b) => a.menu_item_id.localeCompare(b.menu_item_id));
+  const body = intent.body;
+  const sameBooking = "slot_id" in body
+    ? order.slot_id === body.slot_id
+    : order.fulfillment_type === body.fulfillment_type &&
+      Date.parse(order.slot_start_time) === Date.parse(body.start_time) &&
+      (body.duration_minutes === null ? order.slot_end_time === null :
+        order.slot_end_time !== null && Date.parse(order.slot_end_time) - Date.parse(body.start_time) === body.duration_minutes * 60000);
   if (
-    order.slot_id !== intent.body.slot_id ||
+    !sameBooking ||
     order.total_amount !== intent.body.expected_total_amount ||
     JSON.stringify(actual) !== JSON.stringify(intent.body.items)
   )
@@ -309,40 +319,32 @@ export async function cancelOrder(
     throw new Error("Invalid cancellation response");
   return result;
 }
-export async function loadSlots(
-  token: string,
-  offset = 0,
-  signal?: AbortSignal,
-  fetcher: typeof fetch = fetch,
-): Promise<Slot[]> {
-  const values = await request(
-    `/slots?limit=50&offset=${integer(offset)}`,
-    token,
-    { signal },
-    fetcher,
-  );
-  if (!Array.isArray(values) || values.length > 50)
-    throw new Error("Invalid slots");
-  const slots = values.map((value) => {
-    const r = object(value);
-    const slot = {
-      id: uuid(r.id),
-      start_time: date(r.start_time),
-      end_time: date(r.end_time),
-      capacity: integer(r.capacity, 1),
-      current_orders: integer(r.current_orders),
-      remaining_capacity: integer(r.remaining_capacity),
-    };
-    if (
-      slot.capacity - slot.current_orders !== slot.remaining_capacity ||
-      Date.parse(slot.start_time) >= Date.parse(slot.end_time)
-    )
-      throw new Error("Invalid slot capacity");
-    return slot;
-  });
-  if (new Set(slots.map((s) => s.id)).size !== slots.length)
-    throw new Error("Duplicate slots");
-  return slots;
+export async function loadAvailability(
+  token: string, day: string, mode: FulfillmentType, time: string, duration: number | null,
+  signal?: AbortSignal, fetcher: typeof fetch = fetch,
+): Promise<{ selection: BookingOption | null; alternatives: BookingOption[] }> {
+  const params = new URLSearchParams({ date: day, fulfillment_type: mode });
+  if (time) params.set("time", time);
+  if (duration !== null && mode === "DINE_IN") params.set("duration_minutes", String(duration));
+  const row = object(await request("/availability?" + params, token, { signal }, fetcher));
+  if (row.date !== day || row.fulfillment_type !== mode || !Array.isArray(row.alternatives))
+    throw new Error("Invalid booking availability");
+  function option(value: unknown): BookingOption {
+    const o = object(value);
+    const start = date(o.start_time);
+    if (!Array.isArray(o.duration_options)) throw new Error("Invalid duration options");
+    const durations = o.duration_options.map((n) => integer(n, 1));
+    if (mode === "TAKEAWAY") {
+      if (o.end_time !== null || o.duration_minutes !== null || durations.length)
+        throw new Error("Invalid takeaway");
+      return { start_time: start, end_time: null, duration_minutes: null, duration_options: [] };
+    }
+    const end = date(o.end_time), duration = integer(o.duration_minutes, 1);
+    if (!durations.includes(duration) || Date.parse(end) - Date.parse(start) !== duration * 60000)
+      throw new Error("Invalid dining duration");
+    return { start_time: start, end_time: end, duration_minutes: duration, duration_options: durations };
+  }
+  return { selection: row.selection === null ? null : option(row.selection), alternatives: row.alternatives.map(option) };
 }
 export function canCancel(
   order: Order,
@@ -379,6 +381,7 @@ export function orderFailure(error: unknown): string {
   if (error instanceof OrderApiError) {
     const messages: Record<string, string> = {
       PRICE_CHANGED: "Цена изменилась. Подтвердите новую сумму перед заказом.",
+      BOOKING_UNAVAILABLE: "Это время больше недоступно. Выберите ближайшее свободное время.",
       SLOT_FULL: "Все места заняты. Выберите другое время.",
       SLOT_CLOSED: "Приём заказов на это время завершён.",
       SLOT_STARTED: "Время выдачи уже началось. Отмена недоступна.",

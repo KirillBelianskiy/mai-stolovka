@@ -23,9 +23,12 @@ export type Order = {
   id: string;
   order_number: string;
   user_id: string;
-  slot_id: string;
-  slot_start_time: string;
-  slot_end_time: string;
+  slot_id: string | null;
+  start_time?: string | null;
+  end_time?: string | null;
+  fulfillment_type?: "DINE_IN" | "TAKEAWAY" | null;
+  slot_start_time: string | null;
+  slot_end_time: string | null;
   status: OrderStatus;
   total_amount: number;
   payment_status?: "NOT_REQUIRED" | "DEMO_PAID" | "DEMO_REFUNDED";

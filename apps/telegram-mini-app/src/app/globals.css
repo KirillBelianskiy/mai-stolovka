@@ -478,50 +478,7 @@ strong { font-weight: 700; }
 .checkout-banner { min-height: 276px; }
 .checkout-banner h1 { margin-top: 85px; }
 .checkout-content { display: grid; align-content: start; gap: 12px; padding-bottom: 20px; }
-.slot-group { display: grid; gap: 10px; margin-bottom: 10px; }
-.slot-group h3 { color: var(--muted); font-weight: 670; }
-.pickup-slot {
-  width: 100%;
-  background: var(--card);
-  border-radius: 15px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 16px;
-  min-height: 68px;
-  text-align: start;
-}
-.pickup-slot > span { pointer-events: none; }
-.pickup-slot strong { display: block; font-size: 1.25rem; overflow-wrap: anywhere; }
-.pickup-slot small { display: block; margin-top: 2px; color: var(--muted); }
-.pickup-slot[aria-pressed="true"] { background: #1c3564; }
-.pickup-slot:disabled { color: var(--muted); }
-.pickup-slot[data-full="true"] {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-}
-.pickup-slot[data-full="true"]::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  pointer-events: none;
-  clip-path: polygon(0 47%, 100% 73%, 100% 100%, 0 74%);
-  background: repeating-linear-gradient(125deg, #efc643 0 14px, #15191f 14px 28px);
-}
-.pickup-slot[data-full="true"] small {
-  width: fit-content;
-  margin-inline-start: -4px;
-  padding-inline: 4px;
-  border-radius: 3px;
-  background: var(--card);
-  color: var(--text);
-}
-.slot-indicator { width: 20px; height: 20px; flex: 0 0 20px; border-radius: 50%; background: #43556d; display: grid; place-items: center; }
-.pickup-slot[aria-pressed="true"] .slot-indicator { background: var(--action); }
-.slot-actions, .order-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 14px; }
+.order-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 14px; }
 .checkout-summary h2 { font-size: 1.1875rem; font-weight: 700; margin-bottom: 8px; }
 .checkout-summary > div { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .checkout-summary strong { text-align: end; }
@@ -539,10 +496,9 @@ strong { font-weight: 700; }
 .checkout-recovery > p { color: var(--muted); margin-block: 12px 28px; }
 .checkout-recovery .dish-photo { width: 51px; height: 56px; }
 .recovery-totals { border-top: 1px solid var(--line); padding-top: 18px; margin-top: 28px; }
-.recovery-totals > div:first-child, .rejected-time { color: var(--muted); }
+.recovery-totals > div:first-child { color: var(--muted); }
 .recovery-totals > div + div { font-weight: 740; margin-top: 12px; }
-.recovery-totals > div + div dd, .rejected-time { font-size: 1.65rem; }
-.rejected-time { margin-bottom: 10px; }
+.recovery-totals > div + div dd { font-size: 1.65rem; }
 
 .order-ticket { min-height: 100%; display: flex; flex-direction: column; }
 .order-ticket > * { flex-shrink: 0; }
@@ -674,3 +630,16 @@ strong { font-weight: 700; }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .cover-art, .cover-caption { transform: none; opacity: 1; }
 }
+
+.booking-controls { display: grid; gap: 16px; padding: 0; border: 0; min-width: 0; }
+.booking-mode, .booking-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.booking-mode { padding: 4px; border-radius: 16px; background: var(--card); }
+.booking-mode button, .booking-suggestions button { min-height: 44px; border-radius: 12px; font-weight: 650; }
+.booking-mode button[aria-pressed="true"] { color: white; background: var(--action); }
+.booking-controls label { display: grid; gap: 6px; font-size: .875rem; color: var(--muted); }
+.booking-controls input, .booking-controls select { color-scheme: dark; width: 100%; min-width: 0; min-height: 48px; padding: 8px 12px; font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.booking-controls select:focus-visible { outline: 2px solid var(--focus); }
+.booking-suggestions { display: flex; gap: 8px; flex-wrap: wrap; }
+.booking-suggestions button { background: var(--card); padding-inline: 16px; }
+.booking-controls > .text-button { justify-self: start; }
+.booking-selection { color: var(--mint); font-weight: 650; }

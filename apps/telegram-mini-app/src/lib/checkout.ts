@@ -3,8 +3,13 @@ import type { CartLine } from "./menu";
 export const JOURNAL_KEY = "mai-food:checkout:v1";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX = 2 ** 31 - 1;
-export type OrderBody = {
-  slot_id: string;
+export type FulfillmentType = "DINE_IN" | "TAKEAWAY";
+export type Booking = {
+  start_time: string;
+  fulfillment_type: FulfillmentType;
+  duration_minutes: number | null;
+};
+export type OrderBody = ({ slot_id: string } | Booking) & {
   items: { menu_item_id: string; quantity: number }[];
   expected_total_amount: number;
 };
@@ -44,7 +49,22 @@ export function validateIntent(value: unknown): CheckoutIntent {
   keys(row, "account_id,body,key,version");
   if (row.version !== 1) throw new Error("Unsupported intent");
   const body = object(row.body);
-  keys(body, "expected_total_amount,items,slot_id");
+  let booking: Booking | { slot_id: string };
+  if ("slot_id" in body) {
+    keys(body, "expected_total_amount,items,slot_id");
+    booking = { slot_id: uuid(body.slot_id) };
+  } else {
+    keys(body, "duration_minutes,expected_total_amount,fulfillment_type,items,start_time");
+    if (typeof body.start_time !== "string" || !/(Z|[+-]\d{2}:\d{2})$/.test(body.start_time) ||
+        !Number.isFinite(Date.parse(body.start_time)) ||
+        (body.fulfillment_type !== "DINE_IN" && body.fulfillment_type !== "TAKEAWAY") ||
+        (body.fulfillment_type === "TAKEAWAY" && body.duration_minutes !== null))
+      throw new Error("Invalid booking");
+    booking = {
+      start_time: body.start_time, fulfillment_type: body.fulfillment_type,
+      duration_minutes: body.fulfillment_type === "DINE_IN" ? integer(body.duration_minutes, 1) : null,
+    };
+  }
   if (
     !Array.isArray(body.items) ||
     body.items.length < 1 ||
@@ -68,7 +88,7 @@ export function validateIntent(value: unknown): CheckoutIntent {
     account_id: uuid(row.account_id),
     key: uuid(row.key),
     body: Object.freeze({
-      slot_id: uuid(body.slot_id),
+      ...booking,
       items: Object.freeze(items) as unknown as OrderBody["items"],
       expected_total_amount: integer(body.expected_total_amount, 0),
     }),
@@ -77,7 +97,7 @@ export function validateIntent(value: unknown): CheckoutIntent {
 export function createIntent(
   accountId: string,
   cart: CartLine[],
-  slotId: string,
+  booking: string | Booking,
   total: number,
   key = crypto.randomUUID(),
 ): CheckoutIntent {
@@ -86,7 +106,7 @@ export function createIntent(
     account_id: accountId,
     key,
     body: {
-      slot_id: slotId,
+      ...(typeof booking === "string" ? { slot_id: booking } : booking),
       items: cart.map((line) => ({
         menu_item_id: line.id,
         quantity: line.quantity,

@@ -44,6 +44,28 @@ class TimeSlot(Base):
     current_orders: Mapped[int] = mapped_column(default=0, server_default=text("0"))
 
 
+class WeeklyTemplate(Base):
+    __tablename__ = "weekly_templates"
+    __table_args__ = (
+        CheckConstraint("opens_at < closes_at", name="template_time_order"),
+        CheckConstraint("capacity > 0", name="template_positive_capacity"),
+        CheckConstraint(
+            "default_duration_minutes > 0 AND default_duration_minutes <= max_duration_minutes",
+            name="template_durations",
+        ),
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(120))
+    opens_at: Mapped[str] = mapped_column(String(5))
+    closes_at: Mapped[str] = mapped_column(String(5))
+    weekdays: Mapped[list[int]] = mapped_column(JSONB)
+    capacity: Mapped[int]
+    default_duration_minutes: Mapped[int]
+    max_duration_minutes: Mapped[int]
+    enabled: Mapped[bool]
+    exceptions: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+
+
 class Order(Base):
     __tablename__ = "orders"
     __table_args__ = (
@@ -53,15 +75,28 @@ class Order(Base):
             "payment_status IN ('NOT_REQUIRED','DEMO_PAID','DEMO_REFUNDED')",
             name="order_payment_status",
         ),
+        CheckConstraint(
+            "(fulfillment_type IS NULL AND slot_id IS NOT NULL "
+            "AND booking_start IS NULL AND booking_end IS NULL) OR "
+            "(fulfillment_type IS NOT NULL AND slot_id IS NULL AND booking_start IS NOT NULL "
+            "AND ((fulfillment_type = 'TAKEAWAY' AND booking_end IS NULL) OR "
+            "(fulfillment_type = 'DINE_IN' AND booking_end IS NOT NULL "
+            "AND booking_start < booking_end)))",
+            name="order_booking_shape",
+        ),
+        Index("ix_orders_booking_start", "booking_start"),
         Index("ix_orders_user_created", "user_id", "created_at"),
         Index("ix_orders_status_created", "status", "created_at"),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     order_number: Mapped[str] = mapped_column(String(32), unique=True)
     user_id: Mapped[UUID]
-    slot_id: Mapped[UUID] = mapped_column(
+    slot_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("time_slots.id", ondelete="RESTRICT"), index=True
     )
+    booking_start: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    booking_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fulfillment_type: Mapped[str | None] = mapped_column(String(8))
     status: Mapped[OrderStatus] = mapped_column(
         Enum(OrderStatus, native_enum=False, create_constraint=True, name="order_status")
     )
@@ -75,7 +110,7 @@ class Order(Base):
     items: Mapped[list[OrderItem]] = relationship(
         cascade="all, delete-orphan", lazy="raise", order_by="OrderItem.menu_item_id"
     )
-    slot: Mapped[TimeSlot] = relationship(lazy="raise")
+    slot: Mapped[TimeSlot | None] = relationship(lazy="raise")
 
 
 class DishStock(Base):

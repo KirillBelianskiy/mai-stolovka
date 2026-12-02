@@ -1,10 +1,10 @@
 .catalog-work{color:#f2f5fa;font-variant-numeric:tabular-nums}
 .catalog-work button,.catalog-work input,.catalog-work select,.catalog-work textarea{font:inherit;color:inherit}
 .catalog-work button{cursor:pointer}.catalog-work button:disabled{cursor:default;opacity:.58}
-.catalog-tools,.slot-tools,.catalog-editor header,.catalog-editor footer,.tile-foot,.catalog-notice{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.catalog-tools,.catalog-editor header,.catalog-editor footer,.tile-foot,.catalog-notice{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .catalog-tools{margin-bottom:16px}.catalog-tools h1{font-size:clamp(26px,3vw,38px);margin:0}
 .catalog-tools button,.catalog-editor header button,.catalog-notice button,.category-ops button,.catalog-add,.catalog-editor footer button{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#172132;border:1px solid #354765;border-radius:10px;padding:9px 14px;min-height:44px}
-.catalog-columns{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(310px,1fr);gap:24px;align-items:start}.slot-columns{grid-template-columns:minmax(0,2fr) minmax(310px,1fr)}
+.catalog-columns{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(310px,1fr);gap:24px;align-items:start}
 .catalog-rail{display:flex;align-items:center;overflow:auto;gap:10px;border-bottom:1px solid #35435b;white-space:nowrap;margin-bottom:14px}
 .catalog-rail button{min-height:44px;background:transparent;border:0;border-bottom:3px solid transparent;padding:6px;color:#b7c5dc}
 .catalog-rail form,.category-ops{display:flex;gap:8px;align-items:center}.catalog-rail input{width:155px}
@@ -14,8 +14,34 @@
 .catalog-grid button[aria-pressed=true]{outline:2px solid #83a5ff;outline-offset:-2px}
 .tile-img,.upload-preview{display:grid;place-items:center;overflow:hidden;background:#101827;border-radius:10px}.tile-img{aspect-ratio:1.44;margin-bottom:8px}
 .tile-img img,.upload-preview img{width:100%;height:100%;object-fit:contain}
-.tile-foot{margin-top:5px}.tile-foot small,.catalog-prompt,.slot-tile>span,.catalog-tip{color:#adbed6}.slot-tile>img{width:100%;aspect-ratio:2;object-fit:cover;border-radius:9px}.slot-tile>span{display:flex;margin:6px 0}.slot-tile progress{width:100%;accent-color:#87cfb2}
+.tile-foot{margin-top:5px}.tile-foot small,.catalog-prompt,.catalog-tip{color:#adbed6}
 .catalog-editor,.catalog-prompt{padding:20px;background:#101a29;border:1px solid #2a384c;border-radius:16px}.catalog-editor h2{font-size:24px;margin:0}.catalog-editor fieldset{display:grid;gap:14px;border:0;padding:16px 0;min-width:0}
 .catalog-work label{display:grid;gap:6px;color:#bdcbe0}.catalog-work input,.catalog-work textarea,.catalog-work select{background:#0b111d;border:1px solid #384962;border-radius:9px;padding:9px 12px;min-width:0;max-width:100%;color:white}.catalog-editor footer .save{background:#2055ef;flex:1}.catalog-work .catalog-check{display:flex;align-items:center}.catalog-editor p{color:#afbdd2}
-.dish-upload{position:relative;align-content:start;cursor:pointer}.dish-upload input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}.dish-upload:focus-within{outline:2px solid #83a5ff}.shelf .upload-preview{aspect-ratio:1.44}.portrait .upload-preview{aspect-ratio:390/844;height:clamp(150px,22vh,230px);max-width:100%}.portrait img{object-fit:cover}.upload-action{color:#a3c3ff}.slot-tools{margin-bottom:16px}.catalog-notice{padding:10px 14px;background:#18263d;border-radius:12px;margin-bottom:12px}.catalog-notice.error,.catalog-editor [role=alert]{color:#ffb9c3}
-@media(max-width:850px){.catalog-columns,.slot-columns{grid-template-columns:1fr}.catalog-grid{gap:10px}.catalog-editor{padding:16px}}
+.dish-upload{position:relative;align-content:start;cursor:pointer}.dish-upload input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}.dish-upload:focus-within{outline:2px solid #83a5ff}.shelf .upload-preview{aspect-ratio:1.44}.portrait .upload-preview{aspect-ratio:390/844;height:clamp(150px,22vh,230px);max-width:100%}.portrait img{object-fit:cover}.upload-action{color:#a3c3ff}.catalog-notice{padding:10px 14px;background:#18263d;border-radius:12px;margin-bottom:12px}.catalog-notice.error,.catalog-editor [role=alert]{color:#ffb9c3}
+@media(max-width:850px){.catalog-columns{grid-template-columns:1fr}.catalog-grid{gap:10px}.catalog-editor{padding:16px}}
+
+.schedule-columns {grid-template-columns:minmax(0,1fr) minmax(335px,.86fr)}
+.schedule-heading,.schedule-card {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.schedule-heading h2,.week-preview h2 {font-size:1.15rem;margin:0 0 12px}
+.schedule-templates {display:grid;gap:10px}
+.schedule-card {padding:4px 14px 4px 0;border:1px solid #38547a;border-radius:15px;background:#17283e}
+.schedule-card[data-selected=true] {outline:2px solid #83a5ff}
+.schedule-card[data-enabled=false] {background:#161d2a;border-color:#303a49;color:#aab6c8}
+.schedule-card .template-open {flex:1;text-align:left;border:0;background:transparent;padding:12px 14px;display:grid;gap:3px;overflow-wrap:anywhere}
+.template-open small,.week-preview div>span {color:#b8c7d9}
+.schedule-card [role=switch] {display:flex;align-items:center;gap:7px;color:#d6eee0;border:0;background:transparent;min-height:44px}
+.schedule-card [role=switch] i {width:30px;height:18px;background:#526077;border-radius:10px;padding:3px}
+.schedule-card [role=switch] i::before {content:"";display:block;width:12px;height:12px;background:white;border-radius:50%}
+.schedule-card [aria-checked=true] i {background:#34765d}
+.schedule-card [aria-checked=true] i::before {margin-left:auto}
+.schedule-card [aria-checked=false] {color:#adbacb}
+.week-preview {margin:22px 0;padding:16px;border:1px solid #2a384c;border-radius:16px}
+.week-preview>div {display:grid;grid-template-columns:2.75rem 1fr;gap:10px;border-top:1px solid #273449;padding:7px 0}
+.week-preview span>span {display:block}
+.catalog-editor fieldset.schedule-days {display:flex;gap:4px;flex-wrap:wrap;padding:4px 0}
+.schedule-days button {border:1px solid #384962;background:#111a29;border-radius:8px;min-width:36px;min-height:40px}
+.schedule-days [aria-pressed=true] {background:#273f67;border-color:#87a8ff}
+.catalog-editor h3,.catalog-editor h3+p {margin:0}
+.catalog-editor fieldset.schedule-exception {border:1px solid #384962;border-radius:12px;padding:12px}
+.schedule-exception button,.schedule-work .catalog-editor .catalog-add {margin:0}
+@media(max-width:850px){.schedule-columns{grid-template-columns:1fr}}

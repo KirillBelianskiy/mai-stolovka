@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Self
 from uuid import UUID
 
@@ -42,14 +42,45 @@ class CartLine(BaseModel):
     quantity: int = Field(strict=True, gt=0, le=MAX_INTEGER)
 
 
+FulfillmentType = Literal["DINE_IN", "TAKEAWAY"]
+
+
+class BookingOption(BaseModel):
+    start_time: datetime
+    end_time: datetime | None
+    duration_minutes: int | None
+    duration_options: list[int]
+
+
+class AvailabilityRead(BaseModel):
+    date: date
+    fulfillment_type: FulfillmentType
+    selection: BookingOption | None
+    alternatives: list[BookingOption]
+
+
 class OrderCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    slot_id: UUID
+    slot_id: UUID | None = None
+    start_time: AwareDatetime | None = None
+    fulfillment_type: FulfillmentType | None = None
+    duration_minutes: int | None = Field(default=None, strict=True, ge=1, le=1440)
     items: list[CartLine] = Field(min_length=1, max_length=100)
     expected_total_amount: int = Field(strict=True, ge=0, le=MAX_INTEGER)
 
     @model_validator(mode="after")
     def unique_lines(self) -> Self:
+        if self.slot_id is None:
+            if self.start_time is None or self.fulfillment_type is None:
+                raise ValueError("Booking requires start_time and fulfillment_type")
+            if self.start_time.second or self.start_time.microsecond:
+                raise ValueError("Choose a whole minute")
+            if (self.fulfillment_type == "DINE_IN") != (self.duration_minutes is not None):
+                raise ValueError("Only dine-in requires a duration")
+        elif any(
+            v is not None for v in (self.start_time, self.duration_minutes, self.fulfillment_type)
+        ):
+            raise ValueError("Choose a booking or a legacy slot")
         if len({item.menu_item_id for item in self.items}) != len(self.items):
             raise ValueError("Each dish must appear once; use quantity instead of duplicate lines")
         self.items.sort(key=lambda item: str(item.menu_item_id))
@@ -69,7 +100,10 @@ class OrderRead(BaseModel):
     id: UUID
     order_number: str
     user_id: UUID
-    slot_id: UUID
+    slot_id: UUID | None
+    fulfillment_type: FulfillmentType
+    start_time: datetime
+    end_time: datetime | None
     slot_start_time: datetime
     slot_end_time: datetime
     status: OrderStatus

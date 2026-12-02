@@ -74,7 +74,7 @@ const date = new Intl.DateTimeFormat("ru-RU", {
   timeZone: "Europe/Moscow", day: "numeric", month: "long",
 });
 const dayKey = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Europe/Moscow", day: "numeric", month: "numeric", year: "numeric",
+  timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", year: "numeric",
 });
 const time = new Intl.DateTimeFormat("ru-RU", {
   timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit",
@@ -89,7 +89,12 @@ export function moscowDate(value: string) {
   return date.format(new Date(value));
 }
 
-export function pickupTime(start: string, end: string) {
+export function moscowTime(value: string) {
+  return time.format(new Date(value));
+}
+
+export function pickupTime(start: string, end: string | null) {
+  if (!end) return moscowTime(start);
   const endDay = moscowDay(start) === moscowDay(end) ? "" : moscowDate(end) + ", ";
   return time.format(new Date(start)) + "–" + endDay + time.format(new Date(end));
 }

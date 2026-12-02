@@ -1,6 +1,95 @@
 {
   "components": {
     "schemas": {
+      "AvailabilityRead": {
+        "properties": {
+          "alternatives": {
+            "items": {
+              "$ref": "#/components/schemas/BookingOption"
+            },
+            "title": "Alternatives",
+            "type": "array"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "fulfillment_type": {
+            "enum": [
+              "DINE_IN",
+              "TAKEAWAY"
+            ],
+            "title": "Fulfillment Type",
+            "type": "string"
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BookingOption"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "date",
+          "fulfillment_type",
+          "selection",
+          "alternatives"
+        ],
+        "title": "AvailabilityRead",
+        "type": "object"
+      },
+      "BookingOption": {
+        "properties": {
+          "duration_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Minutes"
+          },
+          "duration_options": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Duration Options",
+            "type": "array"
+          },
+          "end_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Time"
+          },
+          "start_time": {
+            "format": "date-time",
+            "title": "Start Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_time",
+          "end_time",
+          "duration_minutes",
+          "duration_options"
+        ],
+        "title": "BookingOption",
+        "type": "object"
+      },
       "CartLine": {
         "additionalProperties": false,
         "properties": {
@@ -81,6 +170,34 @@
         "title": "DemoCreditRead",
         "type": "object"
       },
+      "ExceptionWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "closes_at": {
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "Closes At",
+            "type": "string"
+          },
+          "max_duration_minutes": {
+            "maximum": 1439.0,
+            "minimum": 1.0,
+            "title": "Max Duration Minutes",
+            "type": "integer"
+          },
+          "opens_at": {
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "Opens At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "opens_at",
+          "closes_at",
+          "max_duration_minutes"
+        ],
+        "title": "ExceptionWindow",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -112,14 +229,103 @@
         "title": "Health",
         "type": "object"
       },
+      "OccupancyPoint": {
+        "properties": {
+          "capacity": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capacity"
+          },
+          "minute": {
+            "title": "Minute",
+            "type": "integer"
+          },
+          "reserved": {
+            "title": "Reserved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minute",
+          "capacity",
+          "reserved"
+        ],
+        "title": "OccupancyPoint",
+        "type": "object"
+      },
+      "OccupancyRead": {
+        "properties": {
+          "closing_minute": {
+            "title": "Closing Minute",
+            "type": "integer"
+          },
+          "current_minute": {
+            "title": "Current Minute",
+            "type": "integer"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/OccupancyPoint"
+            },
+            "title": "Points",
+            "type": "array"
+          }
+        },
+        "required": [
+          "date",
+          "current_minute",
+          "closing_minute",
+          "points"
+        ],
+        "title": "OccupancyRead",
+        "type": "object"
+      },
       "OrderCreate": {
         "additionalProperties": false,
         "properties": {
+          "duration_minutes": {
+            "anyOf": [
+              {
+                "maximum": 1440.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Minutes"
+          },
           "expected_total_amount": {
             "maximum": 2147483647.0,
             "minimum": 0.0,
             "title": "Expected Total Amount",
             "type": "integer"
+          },
+          "fulfillment_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "DINE_IN",
+                  "TAKEAWAY"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fulfillment Type"
           },
           "items": {
             "items": {
@@ -131,13 +337,31 @@
             "type": "array"
           },
           "slot_id": {
-            "format": "uuid",
-            "title": "Slot Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot Id"
+          },
+          "start_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Time"
           }
         },
         "required": [
-          "slot_id",
           "items",
           "expected_total_amount"
         ],
@@ -217,6 +441,26 @@
             "title": "Created At",
             "type": "string"
           },
+          "end_time": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Time"
+          },
+          "fulfillment_type": {
+            "enum": [
+              "DINE_IN",
+              "TAKEAWAY"
+            ],
+            "title": "Fulfillment Type",
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -249,13 +493,25 @@
             "type": "string"
           },
           "slot_id": {
-            "format": "uuid",
-            "title": "Slot Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slot Id"
           },
           "slot_start_time": {
             "format": "date-time",
             "title": "Slot Start Time",
+            "type": "string"
+          },
+          "start_time": {
+            "format": "date-time",
+            "title": "Start Time",
             "type": "string"
           },
           "status": {
@@ -285,6 +541,9 @@
           "order_number",
           "user_id",
           "slot_id",
+          "fulfillment_type",
+          "start_time",
+          "end_time",
           "slot_start_time",
           "slot_end_time",
           "status",
@@ -419,6 +678,158 @@
           "remaining_quantity"
         ],
         "title": "StockCount",
+        "type": "object"
+      },
+      "TemplateRead": {
+        "additionalProperties": false,
+        "properties": {
+          "capacity": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Capacity",
+            "type": "integer"
+          },
+          "closes_at": {
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "Closes At",
+            "type": "string"
+          },
+          "default_duration_minutes": {
+            "maximum": 1439.0,
+            "minimum": 1.0,
+            "title": "Default Duration Minutes",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "exceptions": {
+            "items": {
+              "$ref": "#/components/schemas/ExceptionWindow"
+            },
+            "title": "Exceptions",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "max_duration_minutes": {
+            "maximum": 1439.0,
+            "minimum": 1.0,
+            "title": "Max Duration Minutes",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "opens_at": {
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "Opens At",
+            "type": "string"
+          },
+          "weekdays": {
+            "items": {
+              "maximum": 7.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 7,
+            "minItems": 1,
+            "title": "Weekdays",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "opens_at",
+          "closes_at",
+          "weekdays",
+          "capacity",
+          "default_duration_minutes",
+          "max_duration_minutes",
+          "enabled",
+          "id"
+        ],
+        "title": "TemplateRead",
+        "type": "object"
+      },
+      "TemplateWrite": {
+        "additionalProperties": false,
+        "properties": {
+          "capacity": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Capacity",
+            "type": "integer"
+          },
+          "closes_at": {
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "Closes At",
+            "type": "string"
+          },
+          "default_duration_minutes": {
+            "maximum": 1439.0,
+            "minimum": 1.0,
+            "title": "Default Duration Minutes",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "exceptions": {
+            "items": {
+              "$ref": "#/components/schemas/ExceptionWindow"
+            },
+            "title": "Exceptions",
+            "type": "array"
+          },
+          "max_duration_minutes": {
+            "maximum": 1439.0,
+            "minimum": 1.0,
+            "title": "Max Duration Minutes",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "opens_at": {
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "title": "Opens At",
+            "type": "string"
+          },
+          "weekdays": {
+            "items": {
+              "maximum": 7.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 7,
+            "minItems": 1,
+            "title": "Weekdays",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "opens_at",
+          "closes_at",
+          "weekdays",
+          "capacity",
+          "default_duration_minutes",
+          "max_duration_minutes",
+          "enabled"
+        ],
+        "title": "TemplateWrite",
         "type": "object"
       },
       "ValidationError": {
@@ -680,6 +1091,102 @@
         ]
       }
     },
+    "/availability": {
+      "get": {
+        "operationId": "booking_availability_availability_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "date",
+            "required": true,
+            "schema": {
+              "format": "date",
+              "title": "Date",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fulfillment_type",
+            "required": true,
+            "schema": {
+              "enum": [
+                "DINE_IN",
+                "TAKEAWAY"
+              ],
+              "title": "Fulfillment Type",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "time",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(?:[01][0-9]|2[0-3]):[0-5][0-9]$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Time"
+            }
+          },
+          {
+            "in": "query",
+            "name": "duration_minutes",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1440,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Duration Minutes"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailabilityRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Booking Availability",
+        "tags": [
+          "orders"
+        ]
+      }
+    },
     "/health/live": {
       "get": {
         "operationId": "live_health_live_get",
@@ -777,6 +1284,164 @@
         "summary": "Set Stock",
         "tags": [
           "dish stock"
+        ]
+      }
+    },
+    "/schedule/occupancy": {
+      "get": {
+        "operationId": "occupancy_schedule_occupancy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OccupancyRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Occupancy",
+        "tags": [
+          "weekly schedule"
+        ]
+      }
+    },
+    "/schedule/templates": {
+      "get": {
+        "operationId": "list_templates_schedule_templates_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TemplateRead"
+                  },
+                  "title": "Response List Templates Schedule Templates Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Templates",
+        "tags": [
+          "weekly schedule"
+        ]
+      },
+      "post": {
+        "operationId": "create_template_schedule_templates_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Template",
+        "tags": [
+          "weekly schedule"
+        ]
+      }
+    },
+    "/schedule/templates/{template_id}": {
+      "put": {
+        "operationId": "update_template_schedule_templates__template_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Template Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Template",
+        "tags": [
+          "weekly schedule"
         ]
       }
     },

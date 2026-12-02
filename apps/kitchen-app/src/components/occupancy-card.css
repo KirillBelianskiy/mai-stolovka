@@ -1,0 +1,24 @@
+.hall-occupancy {
+  color: #f2f5fa;
+  display: grid;
+  grid-template-columns: minmax(235px, 1fr) minmax(0, 1.4fr);
+  gap: clamp(12px, 2vw, 28px);
+  align-items: center;
+  background: #172132;
+  border: 1px solid #2a384c;
+  border-radius: 16px;
+  padding: 14px;
+  margin-bottom: 18px;
+}
+.hall-occupancy img {
+  width: 100%;
+  aspect-ratio: 2;
+  object-fit: cover;
+  border-radius: 12px;
+}
+.hall-occupancy h2 { margin-bottom: 8px; font-size: clamp(18px, 2vw, 25px); font-weight: 700; }
+.hall-occupancy strong { font-size: 22px; font-variant-numeric: tabular-nums; }
+.hall-occupancy p { color: #bad0eb; margin: 6px 0; }
+.hall-occupancy input { width: 100%; min-height: 32px; accent-color: #83a5ff; cursor: pointer; }
+.hall-occupancy-times { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; color: #bad0eb; }
+@media (max-width: 650px) { .hall-occupancy { grid-template-columns: 1fr; } }

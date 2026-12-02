@@ -8,8 +8,10 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from order_service.api.health import router
 from order_service.api.inventory import router as inventory_router
+from order_service.api.occupancy import router as occupancy_router
 from order_service.api.orders import router as business_router
 from order_service.api.slots import router as slots_router
+from order_service.api.templates import router as templates_router
 from order_service.api.wallet import router as wallet_router
 from order_service.config import Settings
 from order_service.domain.orders import OrderError
@@ -60,6 +62,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=error.status, content={"detail": error.detail}, headers=headers
         )
 
+    app.include_router(templates_router)
+    app.include_router(occupancy_router)
     app.include_router(slots_router)
     app.include_router(router)
     app.include_router(wallet_router)

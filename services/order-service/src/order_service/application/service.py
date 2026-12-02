@@ -10,8 +10,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
+from order_service.application.availability import MOSCOW, availability, lock_business_day
 from order_service.application.schemas import OrderCreate, OrderItemRead, OrderRead
 from order_service.application.stock import reserve_stock, return_stock
+from order_service.application.templates import lock_booking_schedule
 from order_service.application.wallet import debit_wallet, lock_wallet, refund_wallet
 from order_service.config import Settings
 from order_service.domain.orders import TRANSITIONS, DishSnapshot, OrderError, OrderStatus
@@ -23,6 +25,7 @@ from order_service.infrastructure.models import (
     OrderItem,
     OutboxEvent,
     TimeSlot,
+    WeeklyTemplate,
 )
 
 
@@ -31,13 +34,22 @@ class MenuReader(Protocol):
 
 
 def view(order: Order) -> OrderRead:
+    end: datetime | None
+    if order.booking_start is None:
+        assert order.slot is not None
+        start, end = order.slot.start_time, order.slot.end_time
+    else:
+        start, end = order.booking_start, order.booking_end
     return OrderRead(
         id=order.id,
         order_number=order.order_number,
         user_id=order.user_id,
         slot_id=order.slot_id,
-        slot_start_time=order.slot.start_time,
-        slot_end_time=order.slot.end_time,
+        fulfillment_type="TAKEAWAY" if order.fulfillment_type == "TAKEAWAY" else "DINE_IN",
+        start_time=start,
+        end_time=end,
+        slot_start_time=start,
+        slot_end_time=end or start,
         status=order.status,
         total_amount=order.total_amount,
         payment_status=order.payment_status,
@@ -50,7 +62,9 @@ def view(order: Order) -> OrderRead:
 
 def fingerprint(body: OrderCreate) -> str:
     return hashlib.sha256(
-        json.dumps(body.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode()
+        json.dumps(
+            body.model_dump(mode="json", exclude_none=True), sort_keys=True, separators=(",", ":")
+        ).encode()
     ).hexdigest()
 
 
@@ -91,7 +105,7 @@ def outbox(order: Order, event_type: str, previous: OrderStatus | None = None) -
     payload: dict[str, Any] = {
         "order_number": order.order_number,
         "user_id": str(order.user_id),
-        "slot_id": str(order.slot_id),
+        "slot_id": str(order.slot_id) if order.slot_id else None,
         "status": order.status.value,
         "total_amount": order.total_amount,
         "order_version": order.version,
@@ -167,31 +181,57 @@ async def create_order(
                 "Confirm the current server total before ordering",
                 total_amount=total,
             )
-        # Stock rows are locked in dish order before wallet and slot locks.
+        # Match cancellation's lock order: stock, wallet, then booking or legacy slot.
         reserved = await reserve_stock(
             db, {line.menu_item_id: line.quantity for line in body.items}
         )
         if settings.demo_payments_enabled:
             await lock_wallet(db, user_id)
-        slot = await db.scalar(
-            select(TimeSlot).where(TimeSlot.id == body.slot_id).with_for_update()
-        )
-        if slot is None:
-            raise OrderError(404, "SLOT_NOT_FOUND", "Time slot not found")
-        if slot.start_time <= datetime.now(UTC):
-            raise OrderError(409, "SLOT_CLOSED", "Booking closes when the slot starts")
-        if slot.current_orders >= slot.capacity:
-            raise OrderError(409, "SLOT_FULL", "Time slot has no remaining capacity")
+        slot = None
+        booking_start = booking_end = None
+        if body.slot_id is not None:
+            await lock_booking_schedule(db, shared=True)
+            if await db.scalar(select(WeeklyTemplate.id).limit(1)):
+                raise OrderError(409, "BOOKING_UNAVAILABLE", "Choose a new booking time")
+            slot = await db.scalar(
+                select(TimeSlot).where(TimeSlot.id == body.slot_id).with_for_update()
+            )
+            if slot is None:
+                raise OrderError(404, "SLOT_NOT_FOUND", "Time slot not found")
+            if slot.start_time <= datetime.now(UTC):
+                raise OrderError(409, "SLOT_CLOSED", "Booking closes when the slot starts")
+            if slot.current_orders >= slot.capacity:
+                raise OrderError(409, "SLOT_FULL", "Time slot has no remaining capacity")
+            slot.current_orders += 1
+        else:
+            assert body.start_time is not None and body.fulfillment_type is not None
+            local = body.start_time.astimezone(MOSCOW)
+            await lock_business_day(db, local.date())
+            choices = await availability(
+                db, local.date(), body.fulfillment_type, local.time(), body.duration_minutes
+            )
+            if choices.selection is None:
+                raise OrderError(
+                    409,
+                    "BOOKING_UNAVAILABLE",
+                    "Время или длительность больше недоступны.",
+                    alternatives=[
+                        option.model_dump(mode="json") for option in choices.alternatives
+                    ],
+                )
+            booking_start, booking_end = choices.selection.start_time, choices.selection.end_time
         if time.monotonic() - snapshot_started > settings.snapshot_max_age_seconds:
             raise OrderError(
                 503, "SNAPSHOT_EXPIRED", "Menu snapshot expired while waiting; retry safely"
             )
-        slot.current_orders += 1
         number = await db.scalar(select(ORDER_NUMBER_SEQUENCE.next_value()))
         order = Order(
             order_number=f"MAI-{number:06d}",
             user_id=user_id,
-            slot_id=slot.id,
+            slot_id=body.slot_id,
+            fulfillment_type=body.fulfillment_type,
+            booking_start=booking_start,
+            booking_end=booking_end,
             slot=slot,
             status=OrderStatus.PENDING,
             total_amount=total,
@@ -297,22 +337,28 @@ async def cancel_order(
         )
         if order.status not in allowed:
             raise OrderError(409, "CANNOT_CANCEL", "This order can no longer be cancelled")
-        # Existing order -> stock -> wallet -> slot; creation never locks existing orders.
+        # Cancellation holds the existing order first, then the same locks as creation.
         await return_stock(db, order.items)
         if order.payment_status == "DEMO_PAID":
             await refund_wallet(db, order.user_id, order.id, order.total_amount)
             order.payment_status = "DEMO_REFUNDED"
-        slot = await db.scalar(
-            select(TimeSlot)
-            .where(TimeSlot.id == order.slot_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        assert slot is not None
-        if slot.start_time <= datetime.now(UTC):
-            raise OrderError(409, "SLOT_STARTED", "Cancellation closes when the slot starts")
+        if order.slot_id is not None:
+            slot = await db.scalar(
+                select(TimeSlot)
+                .where(TimeSlot.id == order.slot_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            assert slot is not None
+            start_time = slot.start_time
+            slot.current_orders -= 1
+        else:
+            assert order.booking_start is not None
+            start_time = order.booking_start
+            await lock_business_day(db, start_time.astimezone(MOSCOW).date())
+        if start_time <= datetime.now(UTC):
+            raise OrderError(409, "SLOT_STARTED", "Cancellation closes when the booking starts")
         previous = order.status
-        slot.current_orders -= 1
         order.status, order.version, order.updated_at = (
             OrderStatus.CANCELLED,
             order.version + 1,
