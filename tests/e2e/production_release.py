@@ -69,7 +69,7 @@ class Stack(acceptance.Stack):
             + base64.b64encode(public.encode()).decode()
             + "\n",
         )
-        token = "10000:" + secrets.token_hex(32)
+        token = "10000:local-acceptance-" + secrets.token_hex(32)
         env_file.write_text(
             text.replace(f"TELEGRAM_BOT_TOKEN={self.token}", f"TELEGRAM_BOT_TOKEN={token}")
         )
