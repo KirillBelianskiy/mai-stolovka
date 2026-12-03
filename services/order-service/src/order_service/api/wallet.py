@@ -26,6 +26,7 @@ async def demo_admin(claims: Claims, request: Request) -> AccessClaims:
 async def balance(claims: Claims, db: Session, request: Request) -> JSONResponse:
     wallet = await db.get(DemoWallet, claims.sub)
     result = WalletRead(
+        paymaster_test_enabled=request.app.state.settings.paymaster_available,
         user_id=claims.sub,
         balance=wallet.balance if wallet else 0,
         checkout_payment_enabled=request.app.state.settings.demo_payments_enabled,

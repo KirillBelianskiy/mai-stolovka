@@ -138,6 +138,7 @@ class DemoCreditInput(BaseModel):
 
 
 class WalletRead(BaseModel):
+    paymaster_test_enabled: bool = False
     user_id: UUID
     balance: int
     currency: Literal["RUB"] = "RUB"

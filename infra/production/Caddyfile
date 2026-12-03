@@ -46,7 +46,7 @@ maistolovka.me {
 				header_up -Authorization
 			}
 		}
-		@client expression `({method} in ['GET', 'PATCH'] && {path} == '/api/v1/users/me') || ({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|slots$|availability$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)'))`
+		@client expression `({method} in ['GET', 'PATCH'] && {path} == '/api/v1/users/me') || ({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})?$|slots$|availability$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|wallet/topups$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)'))`
 		handle @client {
 			route {
 				header Cache-Control no-store

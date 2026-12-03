@@ -52,7 +52,7 @@ def configuration(path, telegram):
         require(fields, name, r"[A-Fa-f0-9]{48,}")
     if len({fields[name] for name in PASSWORDS}) != len(PASSWORDS):
         raise SystemExit("Generate a different password for each database role")
-    for name in ("PROD_WEBHOOK_ENABLED", "ORDER_DEMO_PAYMENTS_ENABLED"):
+    for name in ("PROD_WEBHOOK_ENABLED", "ORDER_DEMO_PAYMENTS_ENABLED", "PAYMASTER_TEST_ENABLED"):
         if fields.get(name, "false") not in {"true", "false"}:
             raise SystemExit(f"{name} must be true or false")
     ranges = fields.get("PROD_KITCHEN_CIDRS", "").split()
@@ -85,6 +85,13 @@ def configuration(path, telegram):
         require(fields, "TELEGRAM_WEBHOOK_SECRET", r"[A-Za-z0-9_-]{32,256}")
     if telegram and fields.get("PROD_WEBHOOK_ENABLED") != "true":
         raise SystemExit("Enable the approved Telegram webhook before enabling the dispatcher")
+    if fields.get("PAYMASTER_TEST_ENABLED") == "true":
+        payment_prerequisites = ("PROD_WEBHOOK_ENABLED", "ORDER_DEMO_PAYMENTS_ENABLED")
+        if any(fields.get(name) != "true" for name in payment_prerequisites):
+            raise SystemExit("PayMaster TEST requires the production webhook and demo checkout")
+        require(fields, "TELEGRAM_BOT_TOKEN", r"[0-9]+:[A-Za-z0-9_-]{20,}")
+        require(fields, "TELEGRAM_PAYMENT_PROVIDER_TOKEN", r"[0-9]+:TEST:[A-Za-z0-9_-]+")
+        require(fields, "PAYMASTER_SERVICE_SECRET", r"[a-f0-9]{64}")
     return fields
 
 
@@ -108,6 +115,9 @@ def main():
         "NOTIFICATION_SIGNING_KEY_BASE64",
         "PROD_WEBHOOK_ENABLED",
         "ORDER_DEMO_PAYMENTS_ENABLED",
+        "PAYMASTER_TEST_ENABLED",
+        "PAYMASTER_SERVICE_SECRET",
+        "TELEGRAM_PAYMENT_PROVIDER_TOKEN",
     }:
         env.pop(name, None)
     prefix = [

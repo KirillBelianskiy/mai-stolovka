@@ -1,13 +1,18 @@
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from order_service.application.schemas import MAX_INTEGER, DemoCreditInput, DemoCreditRead
 from order_service.domain.orders import OrderError
-from order_service.infrastructure.models import DemoCreditRequest, DemoLedger, DemoWallet
+from order_service.infrastructure.models import (
+    DemoCreditRequest,
+    DemoLedger,
+    DemoWallet,
+    WalletTopup,
+)
 
 
 async def lock_wallet(db: AsyncSession, user_id: UUID) -> DemoWallet:
@@ -17,6 +22,17 @@ async def lock_wallet(db: AsyncSession, user_id: UUID) -> DemoWallet:
     )
     assert wallet is not None
     return wallet
+
+
+async def reserved_credits(db: AsyncSession, user_id: UUID) -> int:
+    amount = await db.scalar(
+        select(func.coalesce(func.sum(WalletTopup.amount), 0)).where(
+            WalletTopup.user_id == user_id,
+            WalletTopup.status == "PENDING",
+            WalletTopup.pre_checkout_query_id.is_not(None),
+        )
+    )
+    return int(amount or 0)
 
 
 async def credit_wallet(
@@ -38,7 +54,7 @@ async def credit_wallet(
         return record.response_body, True
     wallet = await lock_wallet(db, body.user_id)
     # A lifetime credit ceiling guarantees headroom for every outstanding cancellation refund.
-    if wallet.total_credited + body.amount > MAX_INTEGER:
+    if wallet.total_credited + body.amount + await reserved_credits(db, body.user_id) > MAX_INTEGER:
         raise OrderError(409, "DEMO_CREDIT_LIMIT", "Demo wallet lifetime credit limit exceeded")
     wallet.balance += body.amount
     wallet.total_credited += body.amount

@@ -80,7 +80,7 @@ def integration_settings(auth_keys: tuple[bytes, bytes]) -> Settings:
         try:
             await connection.execute(
                 "TRUNCATE weekly_templates, dish_stock, demo_ledger, "
-                "demo_credit_requests, demo_wallets, "
+                "demo_credit_requests, wallet_topups, demo_wallets, "
                 "outbox_events, idempotency_records, order_items, "
                 "orders, time_slots CASCADE"
             )

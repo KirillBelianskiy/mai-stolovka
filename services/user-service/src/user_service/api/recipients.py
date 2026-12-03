@@ -9,10 +9,16 @@ import jwt
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from user_service.api.payments import (
+    PaymentGateway,
+    PreCheckoutQuery,
+    SuccessfulPayment,
+    queue_payment,
+)
 from user_service.domain.users import RecipientPermissionState, Role
 from user_service.infrastructure.models import (
     RecipientBlockReport,
@@ -67,6 +73,7 @@ class TelegramWebhookMessage(BaseModel):
     chat: TelegramWebhookChat
     date: int = Field(gt=0)
     write_access_allowed: dict[str, object] | None = None
+    successful_payment: SuccessfulPayment | None = None
 
 
 class TelegramWebhookUpdate(BaseModel):
@@ -74,6 +81,7 @@ class TelegramWebhookUpdate(BaseModel):
 
     update_id: int = Field(ge=0, le=2**63 - 1)
     message: TelegramWebhookMessage | None = None
+    pre_checkout_query: PreCheckoutQuery | None = None
 
 
 def service_claims(request: Request, authorization: str | None) -> NotificationServiceClaims:
@@ -348,6 +356,9 @@ async def telegram_webhook(
     payload = await request.body()
     digest = hashlib.sha256(payload).hexdigest()
     async with db.sessions() as session, session.begin():
+        if update.pre_checkout_query is not None:
+            await session.execute(text("SET LOCAL lock_timeout = '1s'"))
+            await session.execute(text("SET LOCAL statement_timeout = '1500ms'"))
         inserted = await session.scalar(
             insert(TelegramUpdateReceipt)
             .values(update_id=update.update_id, payload_hash=digest)
@@ -359,7 +370,17 @@ async def telegram_webhook(
             if prior is None or prior.payload_hash != digest:
                 raise HTTPException(409, detail={"code": "UPDATE_ID_CONFLICT"})
         else:
+            if update.pre_checkout_query is not None:
+                gateway: PaymentGateway = request.app.state.payments
+                await gateway.answer(session, update.pre_checkout_query)
             message = update.message
+            if message is not None and message.successful_payment is not None:
+                await queue_payment(
+                    session,
+                    update.update_id,
+                    message.sender.id if message.sender else None,
+                    message.successful_payment,
+                )
             if (
                 message is not None
                 and message.sender is not None

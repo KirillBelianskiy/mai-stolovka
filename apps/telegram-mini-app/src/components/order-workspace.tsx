@@ -10,6 +10,7 @@ import {
   BottomAction, CAMPUS, ScreenHeader, Sheet, moscowDate, moscowDay, moscowTime,
   pickupTime, portionLabel, totalPortions,
 } from "@/components/customer-ui";
+import { WalletTopup } from "@/components/wallet-topup";
 import { DishPhoto } from "@/components/dish-photo";
 import { useAuth } from "@/components/auth-provider";
 import {
@@ -443,6 +444,9 @@ function CheckoutSession({
           )}
           <button className="text-button" disabled={wallet.isFetching || busy || auth.busy}
             onClick={() => void wallet.refetch()}>Обновить демобаланс</button>
+          {wallet.data?.paymaster_test_enabled && (
+            <WalletTopup accountId={accountId} active={active} disabled={busy || auth.busy} />
+          )}
         </section>
         {failure && !recovery && (
           <p role="alert" className="order-feedback">

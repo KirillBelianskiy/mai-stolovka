@@ -96,6 +96,61 @@
         "title": "LoginResponse",
         "type": "object"
       },
+      "PaymentSender": {
+        "properties": {
+          "id": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 9.223372036854776e+18,
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "PaymentSender",
+        "type": "object"
+      },
+      "PreCheckoutQuery": {
+        "properties": {
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Currency",
+            "type": "string"
+          },
+          "from": {
+            "$ref": "#/components/schemas/PaymentSender"
+          },
+          "id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "invoice_payload": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Invoice Payload",
+            "type": "string"
+          },
+          "total_amount": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Total Amount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "invoice_payload",
+          "currency",
+          "total_amount",
+          "id",
+          "from"
+        ],
+        "title": "PreCheckoutQuery",
+        "type": "object"
+      },
       "ProfileUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -216,6 +271,49 @@
         "title": "StaffLogin",
         "type": "object"
       },
+      "SuccessfulPayment": {
+        "properties": {
+          "currency": {
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Currency",
+            "type": "string"
+          },
+          "invoice_payload": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Invoice Payload",
+            "type": "string"
+          },
+          "provider_payment_charge_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Provider Payment Charge Id",
+            "type": "string"
+          },
+          "telegram_payment_charge_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Telegram Payment Charge Id",
+            "type": "string"
+          },
+          "total_amount": {
+            "exclusiveMinimum": 0.0,
+            "maximum": 2147483647.0,
+            "title": "Total Amount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "invoice_payload",
+          "currency",
+          "total_amount",
+          "telegram_payment_charge_id",
+          "provider_payment_charge_id"
+        ],
+        "title": "SuccessfulPayment",
+        "type": "object"
+      },
       "TelegramLogin": {
         "additionalProperties": false,
         "properties": {
@@ -272,6 +370,16 @@
               }
             ]
           },
+          "successful_payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuccessfulPayment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "write_access_allowed": {
             "anyOf": [
               {
@@ -298,6 +406,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/TelegramWebhookMessage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pre_checkout_query": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreCheckoutQuery"
               },
               {
                 "type": "null"

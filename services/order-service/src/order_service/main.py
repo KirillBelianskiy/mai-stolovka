@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import httpx
 from asyncpg.exceptions import PostgresError  # type: ignore[import-untyped]
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -12,6 +13,8 @@ from order_service.api.occupancy import router as occupancy_router
 from order_service.api.orders import router as business_router
 from order_service.api.slots import router as slots_router
 from order_service.api.templates import router as templates_router
+from order_service.api.topups import internal as payment_internal_router
+from order_service.api.topups import router as topups_router
 from order_service.api.wallet import router as wallet_router
 from order_service.config import Settings
 from order_service.domain.orders import OrderError
@@ -34,7 +37,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.database = database
         app.state.menu = menu
         try:
-            yield
+            async with httpx.AsyncClient(
+                base_url=settings.payment_user_base_url, trust_env=False
+            ) as payments:
+                app.state.payments_http = payments
+                yield
         finally:
             await menu.close()
             if database is not None:
@@ -67,6 +74,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(slots_router)
     app.include_router(router)
     app.include_router(wallet_router)
+    app.include_router(topups_router)
+    app.include_router(payment_internal_router)
     app.include_router(inventory_router)
     app.include_router(business_router)
     return app
