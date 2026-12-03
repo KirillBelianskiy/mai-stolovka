@@ -3,7 +3,7 @@
 	log {
 		format filter {
 			request>headers>Authorization delete
-			request>headers>X-MAI-Payments-Key delete
+			request>headers>X-Mai-Payments-Key delete
 			request>headers>Cookie delete
 			request>headers>Referer delete
 			resp_headers>Set-Cookie delete
