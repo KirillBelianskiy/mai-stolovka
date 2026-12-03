@@ -10,6 +10,8 @@ import {
 } from "../lib/kitchen";
 
 import { CategoryRail, type Category } from "./category-rail";
+import { OccupancyCard } from "./occupancy-card";
+import { SchedulePanel } from "./schedule-panel";
 import "./catalog.css";
 type MenuItem = {
   id: string;
@@ -23,15 +25,8 @@ type MenuItem = {
   detail_image_url?: string | null;
   is_available: boolean;
 };
-type TimeSlot = {
-  id: string;
-  start_time: string;
-  end_time: string;
-  capacity: number;
-  current_orders: number;
-};
 type Notice = { kind: "error" | "success"; text: string };
-type AdminData = { categories: Category[]; items: MenuItem[]; slots: TimeSlot[] };
+type AdminData = { categories: Category[]; items: MenuItem[] };
 type MenuItemForm = {
   category_id: string;
   name: string;
@@ -39,8 +34,6 @@ type MenuItemForm = {
   price: string;
   is_available: boolean;
 };
-type SlotForm = { date: string; start: string; end: string; capacity: string };
-
 const EMPTY_ITEM: MenuItemForm = {
   category_id: "",
   name: "",
@@ -48,60 +41,6 @@ const EMPTY_ITEM: MenuItemForm = {
   price: "",
   is_available: true,
 };
-
-function moscowDate(value: string): string {
-  return new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Europe/Moscow",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date(value));
-}
-
-function moscowTime(value: string): string {
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/Moscow",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
-}
-
-function formatMoscow(value: string): string {
-  return new Intl.DateTimeFormat("ru-RU", {
-    timeZone: "Europe/Moscow",
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
-}
-
-function nextWeekday(): string {
-  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  const moscow = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Europe/Moscow",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(tomorrow);
-  const [year, month, day] = moscow.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  while (date.getUTCDay() === 0 || date.getUTCDay() === 6) {
-    date.setUTCDate(date.getUTCDate() + 1);
-  }
-  return [date.getUTCFullYear(), String(date.getUTCMonth() + 1).padStart(2, "0"), String(date.getUTCDate()).padStart(2, "0")].join("-");
-}
-
-function isWeekday(date: string): boolean {
-  const [year, month, day] = date.split("-").map(Number);
-  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
-  return weekday !== 0 && weekday !== 6;
-}
-
-function toMoscowIso(date: string, time: string): string {
-  return new Date(`${date}T${time}:00+03:00`).toISOString();
-}
 
 function toKopecks(value: string): number {
   const normalized = value.trim().replace(",", ".");
@@ -139,17 +78,23 @@ export function AdminPanel({
   section: "menu" | "intervals";
   onUnauthorized: () => void;
 }) {
-  const [data, setData] = useState<AdminData>({ categories: [], items: [], slots: [] });
+  if (section === "intervals") {
+    return session.user.role === "ADMIN"
+      ? <><OccupancyCard session={session} onUnauthorized={onUnauthorized} /><SchedulePanel session={session} onUnauthorized={onUnauthorized} /></>
+      : <div role="alert">Недостаточно прав для этого раздела.</div>;
+  }
+  return <MenuPanel session={session} onUnauthorized={onUnauthorized} />;
+}
+
+function MenuPanel({session, onUnauthorized}: {session: StaffSession; onUnauthorized: () => void}) {
+  const [data, setData] = useState<AdminData>({ categories: [], items: [] });
   const [notice, setNotice] = useState<Notice | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const admin = session.user.role === "ADMIN";
-  const allowed = admin || (session.user.role === "CASHIER" && section === "menu");
+  const allowed = admin || session.user.role === "CASHIER";
   const [categoryFilter, setCategoryFilter] = useState("");
   const [itemOpen, setItemOpen] = useState(false);
-  const [slotOpen, setSlotOpen] = useState(false);
-  const [slotDay, setSlotDay] = useState(() => moscowDate(new Date().toISOString()));
-  const [now, setNow] = useState(() => Date.now());
   const loadEpoch = useRef(0);
   const mutation = useRef(false);
   const [itemForm, setItemForm] = useState<MenuItemForm>(EMPTY_ITEM);
@@ -158,38 +103,20 @@ export function AdminPanel({
   const [portionsEdited, setPortionsEdited] = useState(false);
   const [photoInputRevision, setPhotoInputRevision] = useState(0);
   const itemBeingEdited = data.items.find((item) => item.id === editingItem);
-  const [slotForm, setSlotForm] = useState<SlotForm>({
-    date: nextWeekday(),
-    start: "11:00",
-    end: "11:30",
-    capacity: "30",
-  });
-  const [editingSlot, setEditingSlot] = useState<string | null>(null);
-
   const load = useCallback(async (): Promise<boolean> => {
     if (!allowed) return false;
     const epoch = ++loadEpoch.current;
     setLoading(true);
     try {
-      if (section === "menu") {
-        const categories = await apiRequest<Category[]>("/menu/categories", session.token);
-        const items: MenuItem[] = [];
-        const route = admin ? "/menu/admin/items" : "/menu/staff/items";
-        for (;;) {
-          const page = await apiRequest<{items: MenuItem[]; total: number}>(route + "?limit=100&offset=" + items.length, session.token);
-          items.push(...page.items);
-          if (!page.items.length || items.length >= page.total || page.items.length < 100) break;
-        }
-        if (epoch === loadEpoch.current) setData(old => ({...old, categories, items}));
-      } else {
-        const slots: TimeSlot[] = [];
-        for (;;) {
-          const page = await apiRequest<TimeSlot[]>("/orders/slots?include_past=true&limit=100&offset=" + slots.length, session.token);
-          slots.push(...page);
-          if (page.length < 100) break;
-        }
-        if (epoch === loadEpoch.current) setData(old => ({...old, slots}));
+      const categories = await apiRequest<Category[]>("/menu/categories", session.token);
+      const items: MenuItem[] = [];
+      const route = admin ? "/menu/admin/items" : "/menu/staff/items";
+      for (;;) {
+        const page = await apiRequest<{items: MenuItem[]; total: number}>(route + "?limit=100&offset=" + items.length, session.token);
+        items.push(...page.items);
+        if (!page.items.length || items.length >= page.total || page.items.length < 100) break;
       }
+      if (epoch === loadEpoch.current) setData(old => ({...old, categories, items}));
       if (epoch === loadEpoch.current) setNotice(null);
       return true;
     } catch (error) {
@@ -200,15 +127,9 @@ export function AdminPanel({
     } finally {
       if (epoch === loadEpoch.current) setLoading(false);
     }
-  }, [admin, allowed, section, onUnauthorized, session.token]);
+  }, [admin, allowed, onUnauthorized, session.token]);
 
   useEffect(() => { void load(); return () => { loadEpoch.current++; }; }, [load]);
-  useEffect(() => {
-    if(section !== "intervals") return;
-    const timer = setInterval(() => setNow(Date.now()), 15000);
-    return () => clearInterval(timer);
-  }, [section]);
-
   if (!allowed) return <div role="alert">Недостаточно прав для этого раздела.</div>;
 
   async function refreshAfter(action: () => Promise<unknown>, success: string): Promise<boolean> {
@@ -368,77 +289,16 @@ export function AdminPanel({
     );
   }
 
-  async function saveSlot(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    try {
-      if (!isWeekday(slotForm.date)) throw new Error("Столовая работает по будням в часовом поясе Europe/Moscow.");
-      const start_time = toMoscowIso(slotForm.date, slotForm.start);
-      const end_time = toMoscowIso(slotForm.date, slotForm.end);
-      const original = data.slots.find(s => s.id === editingSlot);
-      const changeTime = !original || moscowDate(original.start_time)!==slotForm.date || moscowTime(original.start_time)!==slotForm.start || moscowTime(original.end_time)!==slotForm.end;
-      if (changeTime && new Date(start_time).getTime() <= Date.now()) throw new Error("Начало слота должно быть в будущем.");
-      if (new Date(start_time).getTime() >= new Date(end_time).getTime()) {
-        throw new Error("Окончание слота должно быть позже начала.");
-      }
-      const capacity = Number(slotForm.capacity);
-      if (!Number.isInteger(capacity) || capacity < 1 || capacity > 2_147_483_647) {
-        throw new Error("Вместимость должна быть положительным целым числом.");
-      }
-      const currentOrders = data.slots.find((slot) => slot.id === editingSlot)?.current_orders ?? 0;
-      if (capacity < currentOrders) throw new Error("Вместимость не может быть меньше числа существующих заказов.");
-      const body = JSON.stringify({ start_time: !changeTime && original ? original.start_time : start_time, end_time: !changeTime && original ? original.end_time : end_time, capacity });
-      const path = editingSlot ? `/orders/slots/${editingSlot}` : "/orders/slots";
-      const saved = await refreshAfter(
-        () => apiRequest(path, session.token, { method: editingSlot ? "PUT" : "POST", body }),
-        editingSlot ? "Слот обновлён." : "Слот создан.",
-      );
-      if (!saved) return;
-      setEditingSlot(null);
-      setSlotDay(slotForm.date);
-      setSlotOpen(false);
-    } catch (error) {
-      setNotice({ kind: "error", text: responseMessage(error) });
-    }
-  }
-
-  function editSlot(slot: TimeSlot) {
-    setSlotOpen(true);
-    setEditingSlot(slot.id);
-    setSlotForm({
-      date: moscowDate(slot.start_time),
-      start: moscowTime(slot.start_time),
-      end: moscowTime(slot.end_time),
-      capacity: String(slot.capacity),
-    });
-
-  }
-
-  async function removeSlot(slot: TimeSlot) {
-    if (slot.current_orders > 0) {
-      setNotice({ kind: "error", text: "В слоте есть заказы. Сервер запрещает его удаление." });
-      return;
-    }
-    if (!window.confirm(`Удалить слот ${formatMoscow(slot.start_time)}?`)) return;
-    await refreshAfter(
-      () => apiRequest(`/orders/slots/${slot.id}`, session.token, { method: "DELETE" }),
-      "Слот удалён.",
-    );
-  }
-
   const filtered = data.items.filter(item => !categoryFilter || item.category_id === categoryFilter);
-  const daySlots = data.slots.filter(slot => moscowDate(slot.start_time) === slotDay);
-  const selectedSlot = data.slots.find(slot => slot.id === editingSlot);
-  const reserved = selectedSlot?.current_orders ?? 0;
-  const invalidCapacity = slotForm.capacity.trim() !== "" && Number(slotForm.capacity) < Math.max(1,reserved);
   const blocked = loading || busy;
   return <section className="catalog-work">
-    <header className="catalog-tools"><h1>{section==="menu" ? "Меню" : "Интервалы выдачи"}</h1>
+    <header className="catalog-tools"><h1>Меню</h1>
       <button type="button" disabled={blocked} aria-label="Обновить данные" onClick={()=>void load()}><RefreshCw size={18}/></button>
     </header>
     {notice && <p className={'catalog-notice '+notice.kind} role={notice.kind==="error"?"alert":"status"}>{notice.text}
       <button aria-label="Скрыть сообщение" onClick={()=>setNotice(null)}><X size={16}/></button></p>}
     {loading && <p role="status">Обновляем данные…</p>}
-    {section==="menu" ? <div className="catalog-columns">
+    <div className="catalog-columns">
       <section><CategoryRail categories={data.categories} editable={admin} busy={blocked} selected={categoryFilter} setSelected={setCategoryFilter}
         saveName={saveCategory} remove={removeCategory} reorder={reorder}/>
         {admin && <button disabled={blocked} className="catalog-add" onClick={()=>{resetItem();setItemForm({...EMPTY_ITEM,category_id:categoryFilter || data.categories[0]?.id || ""});setItemOpen(true);}}><Plus size={16}/> Добавить блюдо</button>}
@@ -467,29 +327,7 @@ export function AdminPanel({
         {admin && itemBeingEdited && <button type="button" disabled={blocked} onClick={async()=>{await removeItem(itemBeingEdited);}}><Trash2 size={16}/> Удалить блюдо</button>}
         <button type="submit" className="save" disabled={blocked || !data.categories.length}><Save size={16}/>Сохранить</button></footer>
       </form> : <div className="catalog-prompt">Выберите блюдо для редактирования</div>}
-    </div> : <div className="catalog-columns slot-columns"><section>
-      <div className="slot-tools"><label>Расписание · МСК<input type="date" required value={slotDay} onChange={e=>{if(e.target.value){setSlotDay(e.target.value);setSlotOpen(false);}}}/></label>
-        <button className="catalog-add" disabled={blocked} onClick={()=>{setEditingSlot(null);setSlotOpen(true);setSlotForm({date:slotDay,start:"11:00",end:"11:30",capacity:"30"});}}><Plus size={16}/>Добавить интервал</button></div>
-      <div className="catalog-grid">{daySlots.map(slot=>{
-        const full=slot.current_orders>=slot.capacity, art=full?"full":slot.current_orders?"partial":"empty";
-        const start=Date.parse(slot.start_time),end=Date.parse(slot.end_time);
-        return <button className="slot-tile" key={slot.id} aria-pressed={editingSlot===slot.id && slotOpen} disabled={busy} onClick={()=>editSlot(slot)}>
-          <img alt="" src={'/design/intervals/'+art+'.webp'}/>
-          <span className="tile-foot"><strong>{moscowTime(slot.start_time)}–{moscowTime(slot.end_time)}</strong><small>{full?"Заполнен":slot.current_orders?"Есть места":"Свободен"}</small></span>
-          <span>{full||!slot.current_orders ? slot.current_orders+" из "+slot.capacity+" заказов" : "Осталось "+(slot.capacity-slot.current_orders)+" из "+slot.capacity}{now>=end?" · Завершён":now>=start?" · Сейчас":""}</span>
-          <progress aria-label="Загрузка интервала" max={slot.capacity} value={slot.current_orders}/></button>;
-      })}</div>
-      {!loading && notice?.kind!=="error" && !daySlots.length && <p>На этот день интервалов пока нет.</p>}
-    </section>{slotOpen ? <form className="catalog-editor" onSubmit={saveSlot}>
-      <header><h2>{editingSlot?"Интервал":"Новый интервал"}</h2><button type="button" aria-label="Закрыть интервал" disabled={busy} onClick={()=>setSlotOpen(false)}><X size={18}/></button></header>
-      <fieldset disabled={busy}><label>Дата (МСК)<input required type="date" disabled={reserved>0} value={slotForm.date} onChange={e=>setSlotForm({...slotForm,date:e.target.value})}/></label>
-      <div className="catalog-pair">{(["start","end"] as const).map(k=><label key={k}>{k==="start"?"Начало (МСК)":"Окончание (МСК)"}<input required type="time" disabled={reserved>0} value={slotForm[k]} onChange={e=>setSlotForm({...slotForm,[k]:e.target.value})}/></label>)}</div>
-      <label>Вместимость, заказов<input required type="number" min={Math.max(1,reserved)} max="2147483647" aria-invalid={invalidCapacity} value={slotForm.capacity} onChange={e=>setSlotForm({...slotForm,capacity:e.target.value})}/></label>
-      {invalidCapacity && <p role="alert">Минимум {Math.max(1,reserved)}. Уже заказано: {reserved}.</p>}
-      {reserved>0 && <p>Заказов на интервал: {reserved}. Время и удаление заблокированы.</p>}
-      </fieldset><footer>{selectedSlot && <button type="button" disabled={blocked||reserved>0} onClick={()=>void removeSlot(selectedSlot)}><Trash2 size={16}/>Удалить интервал</button>}
-      <button className="save" type="submit" disabled={blocked || invalidCapacity}><Save size={16}/>Сохранить</button></footer>
-    </form> : <div className="catalog-prompt">Выберите интервал в расписании</div>}</div>}
+    </div>
   </section>;
 }
 

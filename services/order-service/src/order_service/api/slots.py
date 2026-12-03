@@ -8,6 +8,7 @@ from sqlalchemy import select
 from order_service.api.dependencies import Claims, Session
 from order_service.application.schemas import SlotRead, SlotWrite
 from order_service.application.service import lock_settings
+from order_service.application.templates import require_legacy_schedule
 from order_service.domain.orders import OrderError
 from order_service.infrastructure.models import Order, TimeSlot
 from order_service.infrastructure.tokens import AccessClaims
@@ -48,6 +49,7 @@ async def create_slot(admin: Admin, body: SlotWrite, db: Session) -> TimeSlot:
     if body.start_time <= datetime.now(UTC):
         raise OrderError(409, "SLOT_STARTED", "New slots must start in the future")
     async with db.begin():
+        await require_legacy_schedule(db)
         slot = TimeSlot(**body.model_dump())
         db.add(slot)
         await db.flush()
@@ -59,6 +61,7 @@ async def update_slot(
     slot_id: UUID, admin: Admin, body: SlotWrite, db: Session, request: Request
 ) -> TimeSlot:
     async with db.begin():
+        await require_legacy_schedule(db)
         await lock_settings(db, request.app.state.settings)
         slot = await db.scalar(select(TimeSlot).where(TimeSlot.id == slot_id).with_for_update())
         if slot is None:
@@ -87,6 +90,7 @@ async def update_slot(
 @router.delete("/{slot_id}", status_code=204)
 async def delete_slot(slot_id: UUID, admin: Admin, db: Session, request: Request) -> Response:
     async with db.begin():
+        await require_legacy_schedule(db)
         await lock_settings(db, request.app.state.settings)
         slot = await db.scalar(select(TimeSlot).where(TimeSlot.id == slot_id).with_for_update())
         if slot is None:

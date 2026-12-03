@@ -38,9 +38,10 @@ four owned migrations, provisions the development topic/workers and seeds synthe
 No real Telegram token is needed. A new launch URL is available through `login --open`.
 
 After building the current frontend image, `python3 infra/local-demo.py seed` repairs photos in
-the existing isolated menu. This also retains the previously documented demo balance top-up
-and initial-order behavior. Use the photo-only Menu provisioning function for an audit that
-must leave wallet/order fixtures untouched. The local correction used that photo-only path.
+the existing isolated menu. The customer launch uses a synthetic account with a one-time ₽2,000 credit. A separate
+synthetic account owns the sample Kitchen orders, so their payments do not reduce the
+customer’s starting balance. Reseeding leaves any spent balance in place. The script installs
+a weekly template when the demo schedule is empty.
 
 Credentials remain in ignored `.private/local-demo/access.json`. `status` inspects this project;
 `down` stops it while preserving its volumes. The old project on 8080/8081 is separate.

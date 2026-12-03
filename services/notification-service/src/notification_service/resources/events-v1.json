@@ -61,7 +61,7 @@
           "format": "uuid"
         },
         "slot_id": {
-          "type": "string",
+          "type": ["string", "null"],
           "format": "uuid"
         },
         "status": {

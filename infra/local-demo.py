@@ -12,8 +12,9 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from local_demo_menu import seed_menu
 
@@ -31,6 +32,20 @@ COMPOSE = [
     "compose.local-demo.yml",
 ]
 BASE = "http://localhost:8180"
+MOSCOW = ZoneInfo("Europe/Moscow")
+DEMO_BALANCE = 200_000
+DEMO_CUSTOMER = {
+    "id": 883000002,
+    "first_name": "Анна",
+    "last_name": "Демонстрационная",
+    "username": "local_demo_customer",
+}
+DEMO_KITCHEN_CUSTOMER = {
+    "id": 883000003,
+    "first_name": "Иван",
+    "last_name": "Демонстрационный",
+    "username": "local_demo_kitchen_orders",
+}
 
 
 def run(args, **kwargs):
@@ -104,17 +119,12 @@ def request(method, path, body=None, token=None, key=None):
         return json.loads(data) if data else None
 
 
-def launch_data():
+def launch_data(user=DEMO_CUSTOMER):
     values = {
         "auth_date": str(int(time.time())),
         "query_id": "local-demo",
         "user": json.dumps(
-            {
-                "id": 883000001,
-                "first_name": "Анна",
-                "last_name": "Демонстрационная",
-                "username": "local_demo_anna",
-            },
+            user,
             ensure_ascii=False,
             separators=(",", ":"),
         ),
@@ -124,6 +134,94 @@ def launch_data():
         secret, "\n".join(f"{key}={values[key]}" for key in sorted(values)).encode(), hashlib.sha256
     ).hexdigest()
     return urllib.parse.urlencode(values)
+
+
+def login_customer(user):
+    return request("POST", "/api/v1/users/auth/telegram", {"init_data": launch_data(user)})
+
+
+def seed_wallet(client, admin):
+    user_id = client["user"]["id"]
+    key = uuid.uuid5(uuid.NAMESPACE_URL, f"mai-food-local-demo:initial-wallet:{user_id}")
+    request(
+        "POST",
+        "/api/v1/orders/wallet/credits",
+        {"user_id": user_id, "amount": DEMO_BALANCE},
+        admin,
+        str(key),
+    )
+
+
+def seed_schedule(admin):
+    path = "/api/v1/orders/schedule/templates"
+    if not request("GET", path, token=admin):
+        request(
+            "POST",
+            path,
+            {
+                "name": "График демостоловой",
+                "opens_at": "10:00",
+                "closes_at": "19:00",
+                "weekdays": list(range(1, 8)),
+                "capacity": 30,
+                "default_duration_minutes": 30,
+                "max_duration_minutes": 60,
+                "enabled": True,
+                "exceptions": [
+                    {"opens_at": "12:00", "closes_at": "14:00", "max_duration_minutes": 30},
+                ],
+            },
+            admin,
+        )
+
+
+def seed_kitchen_orders(client, admin, items):
+    token = client["access_token"]
+    if request("GET", "/api/v1/orders/", token=token)["total"] != 0:
+        return
+    today = datetime.now(MOSCOW).date()
+    for offset in range(1, 8):
+        date = today + timedelta(days=offset)
+        query = urllib.parse.urlencode(
+            {"date": date.isoformat(), "fulfillment_type": "TAKEAWAY", "time": "12:00"}
+        )
+        availability = request("GET", "/api/v1/orders/availability?" + query, token=token)
+        options = availability["alternatives"]
+        selected = availability["selection"] or (options[0] if options else None)
+        if selected:
+            start_time = selected["start_time"]
+            break
+    else:
+        print("No upcoming service hours for sample Kitchen orders.")
+        return
+    seed_wallet(client, admin)
+    for item, status in zip(items, ["PENDING", "PREPARING", "READY"], strict=False):
+        order = request(
+            "POST",
+            "/api/v1/orders/",
+            {
+                "start_time": start_time,
+                "fulfillment_type": "TAKEAWAY",
+                "items": [{"menu_item_id": item["id"], "quantity": 1}],
+                "expected_total_amount": item["price"],
+            },
+            token,
+            str(uuid.uuid4()),
+        )
+        if status != "PENDING":
+            order = request(
+                "PATCH",
+                "/api/v1/orders/" + order["id"] + "/status",
+                {"status": "PREPARING", "expected_version": order["version"]},
+                admin,
+            )
+        if status == "READY":
+            request(
+                "PATCH",
+                "/api/v1/orders/" + order["id"] + "/status",
+                {"status": "READY", "expected_version": order["version"]},
+                admin,
+            )
 
 
 def seed():
@@ -164,66 +262,14 @@ asyncio.run(main())
         "/api/v1/users/auth/staff",
         {"username": "demo-admin", "password": state["password"]},
     )["access_token"]
-    client = request("POST", "/api/v1/users/auth/telegram", {"init_data": launch_data()})
+    client = login_customer(DEMO_CUSTOMER)
+    seed_wallet(client, admin)
     items = seed_menu(request, BASE, admin)
-    slots = request("GET", "/api/v1/orders/slots", token=admin)
-    if len(slots) < 3:
-        start = (datetime.now(UTC) + timedelta(hours=2)).replace(minute=0, second=0, microsecond=0)
-        for index in range(4):
-            current = start + timedelta(minutes=30 * index)
-            slots.append(
-                request(
-                    "POST",
-                    "/api/v1/orders/slots",
-                    {
-                        "start_time": current.isoformat(),
-                        "end_time": (current + timedelta(minutes=20)).isoformat(),
-                        "capacity": 30,
-                    },
-                    admin,
-                )
-            )
-    wallet = request("GET", "/api/v1/orders/wallet", token=client["access_token"])
-    if wallet["balance"] < 100000:
-        request(
-            "POST",
-            "/api/v1/orders/wallet/credits",
-            {"user_id": client["user"]["id"], "amount": 200000},
-            admin,
-            str(uuid.uuid4()),
-        )
-    history = request("GET", "/api/v1/orders/", token=client["access_token"])
-    if history["total"] == 0:
-        for index, status in enumerate(["PENDING", "PREPARING", "READY"]):
-            item = items[index]
-            order = request(
-                "POST",
-                "/api/v1/orders/",
-                {
-                    "slot_id": slots[index]["id"],
-                    "items": [{"menu_item_id": item["id"], "quantity": 1}],
-                    "expected_total_amount": item["price"],
-                },
-                client["access_token"],
-                str(uuid.uuid4()),
-            )
-            if status != "PENDING":
-                order = request(
-                    "PATCH",
-                    "/api/v1/orders/" + order["id"] + "/status",
-                    {"status": "PREPARING", "expected_version": order["version"]},
-                    admin,
-                )
-            if status == "READY":
-                request(
-                    "PATCH",
-                    "/api/v1/orders/" + order["id"] + "/status",
-                    {"status": "READY", "expected_version": order["version"]},
-                    admin,
-                )
+    seed_schedule(admin)
+    seed_kitchen_orders(login_customer(DEMO_KITCHEN_CUSTOMER), admin, items)
     state["client_id"] = client["user"]["id"]
     save(ACCESS, json.dumps(state, indent=2))
-    print("Demo menu, future slots, wallet and three order states are available.")
+    print("Demo menu, weekly schedule, wallet and sample Kitchen orders are available.")
 
 
 def login(open_browser=False):

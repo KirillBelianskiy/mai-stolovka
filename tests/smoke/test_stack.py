@@ -11,6 +11,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICES = ("user", "menu", "order", "notification", "websocket")
@@ -204,6 +205,7 @@ class StackSmokeTests(unittest.TestCase):
             "orders": {
                 "dish_stock",
                 "time_slots",
+                "weekly_templates",
                 "orders",
                 "order_items",
                 "idempotency_records",
@@ -406,13 +408,18 @@ asyncio.run(prepare())
         )
         admin_headers: dict[str, str] = {}
         client_headers = {"Authorization": "Bearer " + fixture["token"]}
-        category_id = item_id = slot_id = None
+        category_id = item_id = slot_id = template_id = None
 
         def request(
-            method: str, path: str, body: object = None, headers: dict[str, str] | None = None
+            method: str,
+            path: str,
+            body: object = None,
+            headers: dict[str, str] | None = None,
+            *,
+            kitchen: bool = False,
         ) -> tuple[int, object]:
             value = Request(
-                self.mini + path,
+                (self.kitchen if kitchen else self.mini) + path,
                 method=method,
                 headers={"Content-Type": "application/json", **(headers or {})},
                 data=None if body is None else json.dumps(body).encode(),
@@ -539,7 +546,90 @@ asyncio.run(inspect())
             self.assertEqual(events["count"], 6)
             self.assertTrue(events["pending"])
             self.assertEqual(events["types"].count("ORDER_CANCELLED"), 1)
+            day = (datetime.now(ZoneInfo("Europe/Moscow")) + timedelta(days=1)).date()
+            booking_time = datetime.fromisoformat(f"{day}T12:05:00+03:00").isoformat()
+            templates = "/api/v1/orders/schedule/templates"
+            template = {
+                "name": login,
+                "opens_at": "11:30",
+                "closes_at": "14:00",
+                "weekdays": [day.isoweekday()],
+                "capacity": 1,
+                "enabled": True,
+                "default_duration_minutes": 30,
+                "max_duration_minutes": 60,
+                "exceptions": [],
+            }
+            status, rejected = request("POST", templates, template, client_headers, kitchen=True)
+            self.assertEqual(status, 403, rejected)
+            status, saved = request("POST", templates, template, admin_headers, kitchen=True)
+            self.assertEqual(status, 201, saved)
+            template_id = saved["id"]
+            occupancy_path = "/api/v1/orders/schedule/occupancy"
+            status, _ = request("GET", occupancy_path, headers=client_headers, kitchen=True)
+            self.assertEqual(status, 403)
+            status, occupancy = request("GET", occupancy_path, headers=admin_headers, kitchen=True)
+            self.assertEqual(status, 200, occupancy)
+            self.assertEqual(occupancy["points"][0]["minute"], occupancy["current_minute"])
+            availability = f"/api/v1/orders/availability?date={day}&time=12:05"
+            status, available = request(
+                "GET", availability + "&fulfillment_type=DINE_IN", headers=client_headers
+            )
+            self.assertEqual(status, 200, available)
+            self.assertEqual(available["selection"]["duration_minutes"], 30)
+            checkout = {
+                "start_time": booking_time,
+                "items": body["items"],
+                "expected_total_amount": 15000,
+            }
+            dine_in = {**checkout, "fulfillment_type": "DINE_IN", "duration_minutes": 30}
+            headers = {**client_headers, "Idempotency-Key": str(uuid4())}
+            status, visit = request("POST", "/api/v1/orders/", dine_in, headers)
+            self.assertEqual(status, 201, visit)
+            self.assertIsNotNone(visit["end_time"])
+            status, conflict = request(
+                "POST",
+                "/api/v1/orders/",
+                dine_in,
+                {**client_headers, "Idempotency-Key": str(uuid4())},
+            )
+            self.assertEqual(status, 409, conflict)
+            self.assertEqual(conflict["detail"]["code"], "BOOKING_UNAVAILABLE")
+            status, takeaway = request(
+                "POST",
+                "/api/v1/orders/",
+                {**checkout, "fulfillment_type": "TAKEAWAY"},
+                {**client_headers, "Idempotency-Key": str(uuid4())},
+            )
+            self.assertEqual(status, 201, takeaway)
+            self.assertIsNone(takeaway["end_time"])
+
+            status, queue = request(
+                "GET", "/api/v1/orders/?status=PENDING", headers=admin_headers, kitchen=True
+            )
+            self.assertEqual(status, 200, queue)
+            visible = {order["id"]: order["fulfillment_type"] for order in queue["items"]}
+            for order in (visit, takeaway):
+                self.assertEqual(visible[order["id"]], order["fulfillment_type"])
+                for version, target in [(1, "PREPARING"), (2, "READY"), (3, "COMPLETED")]:
+                    status, result = request(
+                        "PATCH",
+                        f"/api/v1/orders/{order['id']}/status",
+                        {"expected_version": version, "status": target},
+                        admin_headers,
+                        kitchen=True,
+                    )
+                    self.assertEqual(status, 200, result)
+                    self.assertEqual(result["status"], target)
         finally:
+            if template_id:
+                request(
+                    "PUT",
+                    f"{templates}/{template_id}",
+                    {**template, "enabled": False},
+                    admin_headers,
+                    kitchen=True,
+                )
             cleanup_orders = """
 import asyncio, json, sys
 from uuid import UUID

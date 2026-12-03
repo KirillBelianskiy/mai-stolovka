@@ -1,9 +1,10 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useState } from "react";
 import { CheckoutPanel, OrderPanel } from "@/components/order-workspace";
+import type { MenuItem } from "@/lib/menu";
 import {
   JOURNAL_KEY,
   createIntent,
@@ -47,7 +48,11 @@ function fixture(body: Record<string, unknown>, owner = state.userId) {
     id: crypto.randomUUID(),
     user_id: owner,
     order_number: "MAI-000001",
-    slot_id: body.slot_id,
+    slot_id: body.slot_id ?? null,
+    ...(body.start_time ? {
+      fulfillment_type: body.fulfillment_type, start_time: body.start_time,
+      end_time: body.duration_minutes ? new Date(Date.parse(String(body.start_time)) + Number(body.duration_minutes) * 60000).toISOString() : null,
+    } : {}),
     slot_start_time: "2099-11-04T09:00:00Z",
     slot_end_time: "2099-11-04T09:30:00Z",
     status: "PENDING",
@@ -66,21 +71,24 @@ function fixture(body: Record<string, unknown>, owner = state.userId) {
     ],
   };
 }
-function Harness() {
-  const [cart, setCart] = useState([{ id: dish, quantity: 1 }]);
+function Harness({ menu = [] }: { menu?: MenuItem[] }) {
+  const [cart, setCart] = useState(menu.length
+    ? menu.map((item, index) => ({ id: item.id, quantity: index + 1 }))
+    : [{ id: dish, quantity: 1 }]);
   const [order, setOrder] = useState<{ id: string; accepted: boolean } | null>(null);
   return (
     <QueryClientProvider client={client}>
       <div hidden={Boolean(order)}><CheckoutPanel
         active={!order}
-        items={[]}
+        items={menu}
         onBack={() => {}}
         onHistory={() => {}}
         onMenu={() => {}}
         onOrder={(id, accepted) => setOrder({ id, accepted })}
         onJournal={() => {}}
         cart={cart}
-        total={cart.length ? 14500 : 0}
+        total={menu.length ? cart.reduce((sum, line, index) => sum + line.quantity * menu[index].price, 0)
+          : cart.length ? 14500 : 0}
         onComplete={(intent) => {
           complete(intent);
           setCart([]);
@@ -91,6 +99,7 @@ function Harness() {
   );
 }
 beforeEach(() => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2099-11-04T08:00:00Z"));
   sessionStorage.clear();
   state.userId = accountA;
   mode = "normal";
@@ -114,17 +123,17 @@ beforeEach(() => {
         ).Authorization.replace("Bearer ", "");
       if (path === "/api/v1/orders/wallet")
         return walletFails ? Response.json({}, { status: 503 }) : Response.json({ user_id: token, balance: walletBalance, currency: "RUB", demo: true, checkout_payment_enabled: walletEnabled });
-      if (path.startsWith("/api/v1/orders/slots"))
-        return Response.json([
-          {
-            id: slot,
-            start_time: "2099-11-04T09:00:00Z",
-            end_time: "2099-11-04T09:30:00Z",
-            capacity: 5,
-            current_orders: 0,
-            remaining_capacity: 5,
-          },
-        ]);
+      if (path.startsWith("/api/v1/orders/availability?")) {
+        const q = new URL(path, "http://localhost").searchParams;
+        const date = q.get("date")!, type = q.get("fulfillment_type")!;
+        const requested = q.get("time");
+        const unavailable = mode === "full" && postCalls.length > 0 && requested === "12:00";
+        const start = date + "T" + (unavailable ? "12:01" : requested ?? "12:00") + ":00+03:00";
+        const duration = type === "DINE_IN" ? Number(q.get("duration_minutes") ?? 30) : null;
+        const option = { start_time: start, end_time: duration ? new Date(Date.parse(start) + duration * 60000).toISOString() : null,
+          duration_minutes: duration, duration_options: duration ? [15, 30, 45] : [] };
+        return Response.json({ date, fulfillment_type: type, selection: requested && !unavailable ? option : null, alternatives: [option] });
+      }
       if (path === "/api/v1/orders/" && method === "POST") {
         const key = (options.headers as Record<string, string>)[
             "Idempotency-Key"
@@ -142,7 +151,7 @@ beforeEach(() => {
             },
             { status: 409 },
           );
-        if (mode === "full") return Response.json({ detail: { code: "SLOT_FULL" } }, { status: 409 });
+        if (mode === "full") return Response.json({ detail: { code: "BOOKING_UNAVAILABLE" } }, { status: 409 });
         if (mode === "insufficient") return Response.json({ detail: { code: "INSUFFICIENT_FUNDS" } }, { status: 409 });
         let order = original.get(key);
         if (!order) {
@@ -198,7 +207,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 async function selectSlot() {
-  await userEvent.click(await screen.findByRole("button", { name: /12:00–12:30 · Есть места/ }));
+  await userEvent.click(await screen.findByRole("button", { name: "12:00" }));
+  await screen.findByText("В зале · 12:00–12:45 МСК");
 }
 async function submit() {
   await selectSlot();
@@ -206,6 +216,19 @@ async function submit() {
     screen.getByRole("button", { name: /Подтвердить · 145/ }),
   );
 }
+
+test("checkout lists the name, quantity, and unit price of each dish", async () => {
+  const category_id = "20000000-0000-4000-8000-000000000001";
+  render(<Harness menu={[
+    { id: dish, category_id, name: "Суп", price: 14500, description: null, is_available: true, image_url: null },
+    { id: "10000000-0000-4000-8000-000000000002", category_id, name: "Компот", price: 4500, description: null, is_available: true, image_url: null },
+  ]} />);
+  const soup = (await screen.findByRole("heading", { name: "Суп" })).closest("li")!;
+  const compote = screen.getByRole("heading", { name: "Компот" }).closest("li")!;
+  expect(within(soup).getByText("1 порция × 145 ₽")).toBeTruthy();
+  expect(within(compote).getByText("2 порции × 45 ₽")).toBeTruthy();
+  expect(screen.getByText("235 ₽")).toBeTruthy();
+});
 
 test("unknown ACK survives remount and resolves the original intent with current REST state", async () => {
   mode = "lost";
@@ -416,18 +439,53 @@ test("unknown paid ACK keeps the original key even when wallet becomes unavailab
   await screen.findAllByText("Оплачено демосредствами");
 });
 
-test("an unavailable slot preserves the basket and returns focus to refreshed intervals", async () => {
+test("checkout conflict refreshes the same minute and offers the nearest available start", async () => {
   mode = "full";
   render(<Harness />);
   await submit();
-  await screen.findByRole("heading", { name: "Время уже занято" });
+  await screen.findByText("Это время больше недоступно. Выберите ближайшее свободное время.");
   expect(complete).not.toHaveBeenCalled();
   expect(readIntent(sessionStorage)).toBeNull();
-  await userEvent.click(screen.getByRole("button", { name: "Выбрать другое время" }));
-  const heading = await screen.findByRole("heading", { name: "Интервалы выдачи" });
-  await waitFor(() => expect(document.activeElement).toBe(heading));
-  expect(screen.getByRole("button", { name: /12:00–12:30 · Есть места/ }).getAttribute("aria-pressed")).toBe("false");
   expect(postCalls).toHaveLength(1);
+  mode = "normal";
+  await userEvent.click(await screen.findByRole("button", { name: "12:01" }));
+  await screen.findByText("В зале · 12:01–12:46 МСК");
+  await userEvent.click(screen.getByRole("button", { name: /Подтвердить · 145/ }));
+  await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+  expect(postCalls[1].key).not.toBe(postCalls[0].key);
+});
+test("today's pickup accepts a custom duration up to the available maximum", async () => {
+  render(<Harness />);
+  await selectSlot();
+  expect(screen.queryByLabelText("Дата")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Во сколько придёте?"), { target: { value: "12:17" } });
+  await screen.findByText("В зале · 12:17–13:02 МСК");
+  expect(screen.getByText("В зале можно провести до 45 мин.")).toBeTruthy();
+  const stay = screen.getByRole("spinbutton", { name: "Время в зале, мин" });
+  fireEvent.change(stay, { target: { value: "46" } });
+  expect(screen.getByText("Укажите целое число от 1 до 45 мин.")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: /Подтвердить · 145/ }).disabled).toBe(true);
+  fireEvent.change(stay, { target: { value: "27" } });
+  await screen.findByText("В зале · 12:17–12:44 МСК");
+  await userEvent.click(screen.getByRole("button", { name: /Подтвердить · 145/ }));
+  const ticket = await screen.findByRole("article", { name: "Талон заказа" });
+  await within(ticket).findByText("В зале · Время визита");
+  expect(within(ticket).getByText("12:17–12:44")).toBeTruthy();
+  expect(JSON.parse(postCalls[0].body)).toMatchObject({ duration_minutes: 27 });
+});
+test("takeaway has one pickup time on its ticket and the customer sees the designated demo balance", async () => {
+  walletBalance = 200000;
+  render(<Harness />);
+  await selectSlot();
+  await screen.findByText("2 000 ₽");
+  await userEvent.click(screen.getByRole("button", { name: "С собой" }));
+  await screen.findByText("С собой · 12:00 МСК");
+  expect(screen.queryByRole("combobox")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /Подтвердить · 145/ }));
+  const ticket = await screen.findByRole("article", { name: "Талон заказа" });
+  await within(ticket).findByText("С собой · Время выдачи");
+  expect(within(ticket).getByText("12:00")).toBeTruthy();
+  expect(JSON.parse(postCalls[0].body)).toMatchObject({ fulfillment_type: "TAKEAWAY", duration_minutes: null });
 });
 test("order stages illuminate one segment at a time and cancellation stays separate", async () => {
   render(<Harness />);

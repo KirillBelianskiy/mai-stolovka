@@ -1,7 +1,7 @@
 // Isolated static-export preview with synthetic API fixtures. Never used by the application.
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { dirname, extname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../out");
@@ -38,7 +38,17 @@ const mime = {
   ".css": "text/css",
   ".json": "application/json",
   ".ico": "image/x-icon",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+  ".webp": "image/webp",
+  ".jpg": "image/jpeg",
 };
+const previewUser = {
+  id: "30000000-0000-4000-8000-000000000001", telegram_id: null,
+  username: "preview", full_name: "Анна", role: "CLIENT", created_at: "2026-01-01T00:00:00Z",
+};
+const previewOrders = new Map();
+const previewKeys = new Map();
 const lostCheckoutKeys = new Set();
 const server = createServer(async (request, response) => {
   const url = new URL(request.url, "http://127.0.0.1");
@@ -119,6 +129,65 @@ const server = createServer(async (request, response) => {
     if (scenario === "slow")
       await new Promise((resolve) => setTimeout(resolve, 2200));
     if (scenario === "error") return json({ detail: "Synthetic outage" }, 503);
+    if (scenario === "booking") {
+      if (url.pathname === "/api/v1/users/auth/session") return json({
+        access_token: "synthetic-preview", token_type: "bearer", expires_in: 900, user: previewUser,
+      });
+      if (url.pathname === "/api/v1/users/me") return json(previewUser);
+      if (url.pathname === "/api/v1/orders/wallet") return json({
+        user_id: previewUser.id, balance: 200000, currency: "RUB", demo: true, checkout_payment_enabled: false,
+      });
+      if (url.pathname === "/api/v1/orders/availability") {
+        const date = url.searchParams.get("date"), mode = url.searchParams.get("fulfillment_type");
+        const minute = url.searchParams.get("time");
+        const midnight = Date.parse(date + "T00:00:00+03:00");
+        const first = Math.max(0, Math.floor((Date.now() - midnight) / 60000) + 1);
+        const requestedDuration = url.searchParams.get("duration_minutes");
+        function option(index) {
+          if (!Number.isInteger(index) || index < first || index >= 1440) return null;
+          const maximum = Math.min(60, 1440 - index);
+          const duration = mode === "TAKEAWAY" ? null : Number(requestedDuration ?? Math.min(30, maximum));
+          if (duration !== null && (!Number.isInteger(duration) || duration < 1 || duration > maximum)) return null;
+          const start = new Date(midnight + index * 60000);
+          return {
+            start_time: start.toISOString(), end_time: duration ? new Date(+start + duration * 60000).toISOString() : null,
+            duration_minutes: duration, duration_options: duration ? [...new Set([duration, maximum])].sort((a, b) => a - b) : [],
+          };
+        }
+        const [h, m] = minute?.split(":").map(Number) ?? [];
+        return json({ date, fulfillment_type: mode, selection: minute ? option(h * 60 + m) : null,
+          alternatives: [0, 5, 10].map(offset => option(first + offset)).filter(Boolean) });
+      }
+      if (url.pathname === "/api/v1/orders/" && request.method === "POST") {
+        const key = request.headers["idempotency-key"];
+        if (previewKeys.has(key)) return json(previewKeys.get(key), 201);
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const body = JSON.parse(Buffer.concat(chunks).toString());
+        const now = new Date().toISOString(), id = crypto.randomUUID();
+        const end = body.duration_minutes ? new Date(Date.parse(body.start_time) + body.duration_minutes * 60000).toISOString() : null;
+        const order = {
+          id, user_id: previewUser.id, order_number: "MAI-" + String(previewOrders.size + 142).padStart(6, "0"),
+          fulfillment_type: body.fulfillment_type, start_time: body.start_time, end_time: end,
+          slot_id: null, slot_start_time: body.start_time, slot_end_time: end ?? body.start_time,
+          total_amount: body.expected_total_amount, status: "PENDING", payment_status: "NOT_REQUIRED",
+          version: 1, created_at: now, updated_at: now,
+          items: body.items.map((line) => {
+            const item = items.find((item) => item.id === line.menu_item_id);
+            return { ...line, id: crypto.randomUUID(), name_at_moment: item.name, price_at_moment: item.price };
+          }),
+        };
+        previewOrders.set(id, order);
+        previewKeys.set(key, order);
+        return json(order, 201);
+      }
+      if (url.pathname === "/api/v1/orders/") {
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        return json({ items: [...previewOrders.values()].reverse().slice(offset, offset + 10), total: previewOrders.size, limit: 10, offset });
+      }
+      const order = previewOrders.get(url.pathname.split("/").at(-1));
+      if (order) return json(order);
+    }
     if (url.pathname === "/api/v1/menu/categories") return json(categories);
     if (url.pathname === "/api/v1/menu/items") {
       const all =
@@ -151,7 +220,7 @@ const server = createServer(async (request, response) => {
     response.writeHead(400).end();
     return;
   }
-  if (path !== root && !path.startsWith(root + "/")) {
+  if (path !== root && !path.startsWith(root + sep)) {
     response.writeHead(403).end();
     return;
   }
@@ -168,5 +237,5 @@ const server = createServer(async (request, response) => {
   }
 });
 server.listen(Number(process.env.MAI_PREVIEW_PORT ?? 8765), "127.0.0.1", () =>
-  console.log("Synthetic Mini App preview: http://127.0.0.1:8765"),
+  console.log("Synthetic Mini App preview: http://127.0.0.1:" + server.address().port),
 );

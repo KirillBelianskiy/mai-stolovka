@@ -514,6 +514,9 @@ class Journey(acceptance.Journey):
             stack.request("GET", path, 404)
         stack.request("POST", "/api/v1/menu/items", 404)
         stack.request("GET", "/api/v1/orders/slots", 401)
+        stack.request("GET", "/api/v1/orders/availability", 401)
+        stack.request("GET", "/api/v1/orders/schedule/occupancy", 404)
+        stack.request("POST", "/api/v1/orders/schedule/templates", 404, body={})
         stack.request("GET", "/api/v1/menu/items?limit=1&offset=0", 200)
         payload, headers = stack.request("GET", "/", 200, headers={"Accept-Encoding": "gzip"})
         acceptance.require(

@@ -259,8 +259,7 @@ textarea:focus-visible {
   box-shadow: none;
 }
 .brand-mark {
-  background: #eaf1fd;
-  color: #0271ff;
+  background: transparent;
 }
 .login-form input {
   border-radius: 16px;

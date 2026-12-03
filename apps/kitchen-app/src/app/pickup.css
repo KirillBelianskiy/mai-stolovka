@@ -2,9 +2,9 @@ body:has(.counter, .login-shell, .loading-screen){background:#0b111d;color:#f2f5
 .counter {--canvas:#0b111d;--surface:#101a29;--tile:#172132;--muted:#aabbd4;--stroke:#2a384c;--accent:#2055ef;--focus:#83a5ff;max-width:1600px;padding:0 clamp(16px,3.3vw,52px) 36px;margin:auto;color:#f2f5fa;font-family:system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .counter [hidden]{display:none!important}
 .counter button:focus-visible,.counter input:focus-visible,.counter select:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
-.counter-brand,.counter-brand b,.counter-tabs,.counter-tabs button,.counter-tools,.counter-tools label,.pickup-detail header,.pickup-detail footer div,.counter-warning,.counter-primary,.counter-profile button{display:flex;align-items:center;gap:10px}
+.counter-brand,.counter-tabs,.counter-tabs button,.counter-tools,.counter-tools label,.pickup-detail header,.pickup-detail footer div,.counter-warning,.counter-primary,.counter-profile button{display:flex;align-items:center;gap:10px}
 .counter-brand{height:68px;border-bottom:1px solid var(--stroke)}
-.counter-brand b{font-size:23px;letter-spacing:-.04em}.counter-brand b svg{background:#204187;color:#c4d6ff;padding:8px;width:36px;height:36px;border-radius:11px}
+.counter-brand > img { flex: none; }
 .counter-brand>span{border-left:1px solid var(--stroke);padding-left:14px;color:var(--muted)}
 .counter-brand small{margin-left:auto;color:#a8efd2}.counter-brand>button,.counter-tools>button,.pickup-detail header button{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;border:1px solid var(--stroke);background:var(--surface);color:var(--muted)}
 .counter-brand>button{background:#d6e3fd;color:#243958}
@@ -12,6 +12,12 @@ body:has(.counter, .login-shell, .loading-screen){background:#0b111d;color:#f2f5
 .counter-tabs{gap:0;margin:8px 0 24px;border-bottom:1px solid var(--stroke)}
 .counter-tabs button{flex:1;justify-content:center;min-height:52px;background:none;color:var(--muted);border:0;border-bottom:3px solid transparent;font-size:18px}
 .counter-tabs button[aria-current]{border-color:var(--accent);border-radius:10px 10px 0 0;background:#121e32;color:white;font-weight:650}.counter-tabs button:disabled{opacity:.55;cursor:default}
+.order-filters { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; margin-bottom: 16px; }
+.order-filters button { min-height: 44px; padding: 6px 8px; border: 0; border-bottom: 2px solid var(--stroke); border-radius: 9px 9px 0 0; background: var(--surface); color: var(--muted); font-size: 14px; }
+.order-filters button[aria-pressed="true"] { border-color: var(--accent); background: #121e32; color: #fff; font-weight: 650; }
+@media (max-width: 580px) {
+  .order-filters { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; }
+}
 .counter-tools{flex-wrap:wrap;margin-bottom:20px}.counter-tools>div{margin-right:auto}.counter-tools h1{font-size:clamp(25px,2.6vw,38px);font-weight:750;letter-spacing:-.035em;margin:0}.counter-tools span,.pickup-detail>p,.pickup-detail li small{color:var(--muted)}
 .counter-tools label,.counter-tools select{min-height:44px;border-radius:12px;background:var(--surface);border:1px solid var(--stroke);padding:0 14px;color:var(--muted)}
 .counter-tools input{background:transparent;border:0;outline:none;color:#fff;max-width:180px;min-width:0}

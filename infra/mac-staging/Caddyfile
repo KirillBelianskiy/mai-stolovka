@@ -100,7 +100,7 @@ import routes.caddy
 			}
 		}
 
-		@orders expression `({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)'))`
+		@orders expression `({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|availability$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)'))`
 		handle @orders {
 			import customer_guard
 			uri strip_prefix /api/v1/orders
@@ -177,7 +177,7 @@ import routes.caddy
 		}
 
 		handle_path /api/v1/orders/* {
-			@orders path / /slots /slots/* /wallet/credits /inventory/*
+			@orders path / /slots /slots/* /wallet/credits /inventory/* /schedule/occupancy /schedule/templates /schedule/templates/*
 			@detail path_regexp ^/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(/(status|cancel))?$
 			route {
 				reverse_proxy @orders order-service:8000 {

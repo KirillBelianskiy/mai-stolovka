@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Plus, Send, UserRound } from "lucide-react";
+import { Plus, UserRound } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import { PromoCover } from "@/components/promo-cover";
 import { CAMPUS } from "@/components/customer-ui";
@@ -242,7 +242,7 @@ export function MenuFeed({ active, openDish, openProfile, cart, canAdd, add, fee
         <div ref={hero} className="menu-cover">
           <PromoCover active={active} />
           <header className="menu-header">
-            <Send size={29} strokeWidth={1.5} aria-hidden="true" />
+            <img src="/mai-eda-logo.svg" width="36" height="36" alt="МАИ.Еда" />
             <div><strong>{CAMPUS}</strong>
               <button ref={profile} className="round-button" aria-label="Профиль"
                 onClick={() => visit("profile", openProfile)}>

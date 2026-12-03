@@ -46,7 +46,7 @@ maistolovka.me {
 				header_up -Authorization
 			}
 		}
-		@client expression `({method} in ['GET', 'PATCH'] && {path} == '/api/v1/users/me') || ({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|slots$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)'))`
+		@client expression `({method} in ['GET', 'PATCH'] && {path} == '/api/v1/users/me') || ({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|slots$|availability$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)'))`
 		handle @client {
 			route {
 				header Cache-Control no-store
@@ -121,7 +121,7 @@ kitchen.maistolovka.me {
 			uri strip_prefix /api/v1/menu
 			reverse_proxy menu-service:8000
 		}
-		@staff_orders path_regexp ^/api/v1/orders/($|wallet/credits$|inventory/[0-9a-f-]{36}$|slots(/[^/]+)?$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(/(status|cancel))?$)
+		@staff_orders path_regexp ^/api/v1/orders/($|wallet/credits$|inventory/[0-9a-f-]{36}$|slots(/[^/]+)?$|schedule/(occupancy|templates(/[0-9a-f-]{36})?)$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(/(status|cancel))?$)
 		handle @staff_orders {
 			uri strip_prefix /api/v1/orders
 			reverse_proxy order-service:8000
