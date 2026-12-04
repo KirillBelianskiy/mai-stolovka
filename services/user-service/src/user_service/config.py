@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     paymaster_test_enabled: bool = False
     paymaster_service_secret: SecretStr | None = None
     telegram_payment_provider_token: SecretStr | None = None
+    paymaster_telegram_proxy_url: SecretStr | None = None
     payment_order_base_url: str = "http://order-service:8000"
 
     @property

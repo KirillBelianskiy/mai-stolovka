@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, RefreshCw } from "lucide-react";
 import {
   BottomAction, CAMPUS, ScreenHeader, Sheet, moscowDate, moscowDay, moscowTime,
   pickupTime, portionLabel, totalPortions,
@@ -434,16 +434,23 @@ function CheckoutSession({
           </>
         )}
         <section className="demo-wallet" aria-label="Демонстрационный баланс">
-          {wallet.isPending && <p role="status">Проверяем демобаланс…</p>}
-          {wallet.isError && <p role="alert">Не удалось обновить демобаланс. Обновите баланс перед новым заказом.</p>}
-          {wallet.data && (
-            <>
-              <p>Демобаланс <strong>{money(wallet.data.balance)}</strong></p>
-              {readiness > 0 && <p className="error-text">Не хватает {money(readiness)}. Обновите баланс после пополнения.</p>}
-            </>
-          )}
-          <button className="text-button" disabled={wallet.isFetching || busy || auth.busy}
-            onClick={() => void wallet.refetch()}>Обновить демобаланс</button>
+          <div className="demo-wallet-summary">
+            <h2>Карта МАИ.Еда</h2>
+            <button type="button" className="text-button demo-wallet-refresh"
+              disabled={wallet.isFetching || busy || auth.busy}
+              aria-label="Обновить демобаланс" onClick={() => void wallet.refetch()}>
+              <RefreshCw size={17} aria-hidden="true" />
+            </button>
+          </div>
+          {wallet.isPending && <p role="status">Проверяем баланс…</p>}
+          {wallet.isError && <p role="alert">Не удалось обновить демобаланс. Попробуйте ещё раз.</p>}
+          {wallet.data && <div className="demo-wallet-balance">
+            <div>
+              <p className="demo-wallet-label">Доступно</p>
+              <strong className="demo-wallet-amount">{money(wallet.data.balance)}</strong>
+            </div>
+            {readiness > 0 && <p className="demo-wallet-shortfall">Не хватает {money(readiness)}</p>}
+          </div>}
           {wallet.data?.paymaster_test_enabled && (
             <WalletTopup accountId={accountId} active={active} disabled={busy || auth.busy} />
           )}

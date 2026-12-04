@@ -141,3 +141,47 @@ def test_settlement_is_atomic_concurrent_and_checkout_can_spend_and_refund(
         {"kind": "DEBIT"},
         {"kind": "REFUND"},
     ]
+
+
+def test_resume_existing_invoice_after_telegram_outage(payment_client, auth_keys, monkeypatch):
+    client = payment_client
+    user_id = uuid4()
+    owner = auth(auth_keys[0], user_id=user_id)
+    headers = {**owner, "Idempotency-Key": str(uuid4())}
+    request = httpx.Request("POST", "http://test")
+    attempts = []
+    recovered = False
+
+    async def invoice(path, *, json, headers):
+        attempts.append(json)
+        if not recovered:
+            return httpx.Response(
+                503,
+                json={"detail": {"code": "TELEGRAM_INVOICE_UNREACHABLE"}},
+                request=request,
+            )
+        return httpx.Response(200, json=URL, request=request)
+
+    monkeypatch.setattr(client.app.state.payments_http, "post", invoice)
+    failed = client.post(ROOT, headers=headers, json={"amount": 30000})
+    assert failed.status_code == 503
+    assert failed.json()["detail"]["code"] == "TELEGRAM_INVOICE_UNREACHABLE"
+    history = client.get(ROOT, headers=owner).json()
+    assert len(history) == 1 and history[0]["invoice_state"] == "UNISSUED"
+    endpoint = f"{ROOT}/{history[0]['id']}/invoice"
+    assert client.post(endpoint, headers=auth(auth_keys[0])).status_code == 404
+
+    recovered = True
+    resumed = client.post(endpoint, headers=owner)
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["id"] == history[0]["id"]
+    assert resumed.json()["invoice_state"] == "OPEN" and resumed.json()["invoice_url"] == URL
+    assert client.post(endpoint, headers=owner).json() == resumed.json()
+    assert client.post(ROOT, headers=headers, json={"amount": 30000}).json() == resumed.json()
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+
+    precheckout = {**attempts[-1], "currency": "RUB", "query_id": "same-invoice"}
+    assert client.post(PRE, json=precheckout, headers=KEY).json() is True
+    pending = client.post(endpoint, headers=owner).json()
+    assert pending["invoice_state"] == "CONFIRMING" and pending["invoice_url"] is None
+    assert client.get("/wallet", headers=owner).json()["balance"] == 0

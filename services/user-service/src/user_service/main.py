@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from urllib.parse import urlsplit
 
 import httpx
 from asyncpg.exceptions import PostgresError  # type: ignore[import-untyped]
@@ -31,8 +32,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.database = database
         try:
-            async with httpx.AsyncClient(trust_env=False) as http:
-                gateway = PaymentGateway(settings, http)
+            proxy = settings.paymaster_telegram_proxy_url
+            proxy_url = proxy.get_secret_value() if proxy else None
+            if proxy_url:
+                try:
+                    parsed = urlsplit(proxy_url)
+                    if (
+                        parsed.scheme not in {"http", "https"}
+                        or not parsed.hostname
+                        or not parsed.port
+                        or parsed.path not in {"", "/"}
+                        or parsed.query
+                        or parsed.fragment
+                    ):
+                        raise ValueError
+                except ValueError:
+                    raise RuntimeError("Invalid PayMaster Telegram proxy URL") from None
+            async with (
+                httpx.AsyncClient(trust_env=False) as http,
+                httpx.AsyncClient(proxy=proxy_url or None, trust_env=False) as telegram_http,
+            ):
+                gateway = PaymentGateway(settings, http, telegram_http)
                 app.state.payments = gateway
                 worker = (
                     asyncio.create_task(run_payment_receipts(database, gateway))

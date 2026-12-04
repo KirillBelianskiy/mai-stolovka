@@ -214,10 +214,13 @@ export async function loadWallet(
     demo: true, checkout_payment_enabled: row.checkout_payment_enabled,
     paymaster_test_enabled: row.paymaster_test_enabled === true };
 }
+const invoiceStates = ["UNISSUED", "OPEN", "CONFIRMING", "EXPIRED", "PAID"] as const;
+export type InvoiceState = typeof invoiceStates[number];
 export type Topup = {
   id: string;
   amount: number;
   status: "PENDING" | "PAID";
+  invoice_state: InvoiceState;
   created_at: string;
 };
 
@@ -228,20 +231,31 @@ function parseTopup(value: unknown): Topup {
     throw new Error("Invalid test top-up");
   return {
     id: uuid(row.id), amount: integer(row.amount, 1),
-    status: row.status, created_at: date(row.created_at),
+    status: row.status,
+    invoice_state: invoiceStates.find((state) => state === row.invoice_state)
+      ?? (row.status === "PAID" ? "PAID" : "OPEN"),
+    created_at: date(row.created_at),
   };
 }
 
-export async function createTopup(
-  token: string, amount: number, key: string,
-): Promise<Topup & { invoice_url: string | null }> {
-  const row = object(await request("/wallet/topups", token, {
-    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ amount }),
-  }));
+function parseInvoice(value: unknown): Topup & { invoice_url: string | null } {
+  const row = object(value);
   const link = row.invoice_url;
   if (link !== null && (typeof link !== "string" || !/^https:\/\/t\.me\/(?:\$|invoice\/)[\w=-]+$/.test(link)))
     throw new Error("Invalid Telegram invoice link");
   return { ...parseTopup(row), invoice_url: link };
+}
+
+export async function createTopup(token: string, amount: number, key: string) {
+  return parseInvoice(await request("/wallet/topups", token, {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ amount }),
+  }));
+}
+
+export async function resumeTopup(token: string, id: string) {
+  const invoice = parseInvoice(await request(`/wallet/topups/${id}/invoice`, token, { method: "POST" }));
+  if (invoice.id !== id) throw new Error("Unexpected test top-up ID");
+  return invoice;
 }
 
 export async function loadTopup(token: string, id: string, signal?: AbortSignal): Promise<Topup> {

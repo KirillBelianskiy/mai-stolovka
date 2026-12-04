@@ -868,6 +868,17 @@
             "title": "Id",
             "type": "string"
           },
+          "invoice_state": {
+            "enum": [
+              "PAID",
+              "CONFIRMING",
+              "EXPIRED",
+              "OPEN",
+              "UNISSUED"
+            ],
+            "title": "Invoice State",
+            "type": "string"
+          },
           "invoice_url": {
             "anyOf": [
               {
@@ -911,6 +922,7 @@
           "currency",
           "provider",
           "status",
+          "invoice_state",
           "created_at",
           "updated_at",
           "paid_at",
@@ -937,6 +949,17 @@
           "id": {
             "format": "uuid",
             "title": "Id",
+            "type": "string"
+          },
+          "invoice_state": {
+            "enum": [
+              "PAID",
+              "CONFIRMING",
+              "EXPIRED",
+              "OPEN",
+              "UNISSUED"
+            ],
+            "title": "Invoice State",
             "type": "string"
           },
           "paid_at": {
@@ -971,6 +994,7 @@
           "currency",
           "provider",
           "status",
+          "invoice_state",
           "created_at",
           "updated_at",
           "paid_at"
@@ -2061,6 +2085,54 @@
           }
         ],
         "summary": "Own Topup",
+        "tags": [
+          "PayMaster test"
+        ]
+      }
+    },
+    "/wallet/topups/{payment_id}/invoice": {
+      "post": {
+        "operationId": "resume_topup_wallet_topups__payment_id__invoice_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "payment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Payment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TopupInvoice"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Resume Topup",
         "tags": [
           "PayMaster test"
         ]

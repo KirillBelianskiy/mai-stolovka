@@ -60,27 +60,45 @@ class SuccessfulPayment(PaymentFields):
 
 
 class PaymentGateway:
-    def __init__(self, settings: Settings, http: httpx.AsyncClient) -> None:
+    def __init__(
+        self, settings: Settings, http: httpx.AsyncClient, telegram_http: httpx.AsyncClient
+    ) -> None:
         self.settings = settings
         self.http = http
+        self.telegram_http = telegram_http
 
     async def bot_call(self, method: str, body: dict[str, object]) -> object:
         token = self.settings.telegram_bot_token
         if not token or not token.get_secret_value():
-            raise HTTPException(503, "Telegram bot is unavailable")
+            raise HTTPException(503, detail={"code": "TELEGRAM_INVOICE_UNAVAILABLE"})
         try:
-            async with asyncio.timeout(3):
-                response = await self.http.post(
+            timeout = 5.5 if method == "createInvoiceLink" else 3
+            async with asyncio.timeout(timeout):
+                response = await self.telegram_http.post(
                     f"https://api.telegram.org/bot{token.get_secret_value()}/{method}",
                     json=body,
+                    timeout=timeout,
                 )
-            response.raise_for_status()
+        except (httpx.RequestError, TimeoutError):
+            logger.warning("Telegram Bot API transport failed for %s", method)
+            raise HTTPException(503, detail={"code": "TELEGRAM_INVOICE_UNREACHABLE"}) from None
+
+        try:
             result = response.json()
-            if isinstance(result, dict) and result.get("ok") is True:
-                return result.get("result")
-        except (httpx.HTTPError, TimeoutError, ValueError):
-            pass
-        raise HTTPException(503, "Telegram payment request unavailable")
+        except ValueError:
+            result = None
+        if response.is_success and isinstance(result, dict) and result.get("ok") is True:
+            return result.get("result")
+        rejected = (
+            400 <= response.status_code < 500
+            and response.status_code != 429
+            or response.is_success
+            and isinstance(result, dict)
+            and result.get("ok") is False
+        )
+        logger.warning("Telegram Bot API rejected %s (HTTP %s)", method, response.status_code)
+        code = "TELEGRAM_INVOICE_REJECTED" if rejected else "TELEGRAM_INVOICE_UNAVAILABLE"
+        raise HTTPException(503, detail={"code": code})
 
     async def order(self, action: str, payload: dict[str, object]) -> httpx.Response:
         secret = self.settings.paymaster_service_secret

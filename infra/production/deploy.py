@@ -117,6 +117,7 @@ def main():
         "ORDER_DEMO_PAYMENTS_ENABLED",
         "PAYMASTER_TEST_ENABLED",
         "PAYMASTER_SERVICE_SECRET",
+        "PAYMASTER_TELEGRAM_PROXY_URL",
         "TELEGRAM_PAYMENT_PROVIDER_TOKEN",
     }:
         env.pop(name, None)

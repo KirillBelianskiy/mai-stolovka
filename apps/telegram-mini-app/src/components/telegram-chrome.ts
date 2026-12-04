@@ -3,19 +3,37 @@
 import { on, postEventFp, request, supports, type SafeAreaInsets } from "@tma.js/sdk-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
+let lastTelegramVersion: string | null = null;
+
 function telegramVersion() {
   const url = new URL(window.location.href);
   const version = new URLSearchParams(url.hash.slice(1)).get("tgWebAppVersion")
     ?? url.searchParams.get("tgWebAppVersion");
-  return version && /^\d+(\.\d+){1,2}$/.test(version) ? version : null;
+  if (version && /^\d+(\.\d+){1,2}$/.test(version)) lastTelegramVersion = version;
+  return lastTelegramVersion;
 }
 
-type TelegramInvoice = { openInvoice?: (url: string, callback: (status: string) => void) => void };
+type TelegramInvoice = {
+  openInvoice?: (url: string, callback: (status: string) => void) => void;
+  isVersionAtLeast?: (version: string) => boolean;
+};
 
 export function telegramInvoiceOpener(): ((link: string) => Promise<string>) | null {
   const webApp = (window as Window & { Telegram?: { WebApp?: TelegramInvoice } }).Telegram?.WebApp;
-  if (typeof webApp?.openInvoice === "function") {
-    return (link) => new Promise((resolve) => webApp.openInvoice!(link, resolve));
+  const native = webApp?.openInvoice;
+  if (typeof native === "function" && webApp?.isVersionAtLeast?.("6.1") !== false) {
+    return (link) => new Promise((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error("Invoice form timed out")), 120_000);
+      try {
+        native.call(webApp, link, (status) => {
+          window.clearTimeout(timer);
+          resolve(status);
+        });
+      } catch (error) {
+        window.clearTimeout(timer);
+        reject(error);
+      }
+    });
   }
   const version = telegramVersion();
   if (!version || !supports("web_app_open_invoice", version)) return null;
@@ -23,7 +41,7 @@ export function telegramInvoiceOpener(): ((link: string) => Promise<string>) | n
     // Use the existing bridge in clients without the WebApp global. It avoids caching launch data.
     const slug = new URL(link).pathname.replace(/^\/(?:\$|invoice\/)/, "");
     const event = await request("web_app_open_invoice", "invoice_closed", {
-      params: { slug }, capture: (value) => value.slug === slug, timeout: 10 * 60_000,
+      params: { slug }, capture: (value) => value.slug === slug, timeout: 120_000,
     });
     return event.status;
   };

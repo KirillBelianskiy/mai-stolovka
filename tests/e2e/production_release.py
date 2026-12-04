@@ -867,6 +867,9 @@ asyncio.run(main())
         )
         detail = f"{path}/{topup['id']}"
         self.http("GET", detail, 404, "CLIENT_A")
+        self.http("POST", detail + "/invoice", 404, "CLIENT_A")
+        resumed, _ = self.http("POST", detail + "/invoice", 200, "CLIENT_B")
+        acceptance.require(resumed == topup, "owned invoice resume changed its payload")
         stack.request(
             "POST",
             "/api/v1/orders/internal/v1/payments/successful",

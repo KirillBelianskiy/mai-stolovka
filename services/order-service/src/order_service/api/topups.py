@@ -43,6 +43,58 @@ def authenticate_payment_service(request: Request, key: str) -> None:
         raise HTTPException(401, "Payment service authentication required")
 
 
+INVOICE_ERROR_CODES = {
+    "TELEGRAM_INVOICE_UNAVAILABLE",
+    "TELEGRAM_INVOICE_UNREACHABLE",
+    "TELEGRAM_INVOICE_REJECTED",
+}
+
+
+def require_test_payments(request: Request) -> None:
+    if not request.app.state.settings.paymaster_available:
+        raise HTTPException(403, detail={"code": "TEST_PAYMENTS_DISABLED"})
+
+
+async def current_invoice(request: Request, payment: WalletTopup) -> TopupInvoice:
+    if payment.invoice_state in {"PAID", "CONFIRMING"}:
+        return TopupInvoice.model_validate(payment).model_copy(update={"invoice_url": None})
+    if payment.invoice_state == "EXPIRED":
+        raise HTTPException(409, detail={"code": "INVOICE_EXPIRED"})
+    if payment.invoice_url is None:
+        settings = request.app.state.settings
+        code = "TELEGRAM_INVOICE_UNAVAILABLE"
+        try:
+            async with asyncio.timeout(8):
+                result: httpx.Response = await request.app.state.payments_http.post(
+                    "/internal/v1/payments/invoice",
+                    headers={
+                        "X-MAI-Payments-Key": settings.paymaster_service_secret.get_secret_value()
+                    },
+                    json={
+                        "user_id": str(payment.user_id),
+                        "amount": payment.amount,
+                        "invoice_payload": payment.invoice_payload,
+                    },
+                )
+            if result.status_code == 422:
+                raise HTTPException(422, detail={"code": "TELEGRAM_ACCOUNT_REQUIRED"})
+            if result.status_code == 503:
+                error = result.json()
+                detail = error.get("detail") if isinstance(error, dict) else None
+                kind = detail.get("code") if isinstance(detail, dict) else None
+                if isinstance(kind, str) and kind in INVOICE_ERROR_CODES:
+                    code = kind
+            result.raise_for_status()
+            url = result.json()
+        except (httpx.HTTPError, TimeoutError, ValueError):
+            raise HTTPException(503, detail={"code": code}) from None
+        if not valid_invoice_link(url) or len(url) > 256:
+            raise HTTPException(503, detail={"code": "TELEGRAM_INVOICE_UNAVAILABLE"})
+        payment.invoice_url = url
+        payment.updated_at = datetime.now(UTC)
+    return TopupInvoice.model_validate(payment)
+
+
 @router.post("", response_model=TopupInvoice, status_code=201)
 async def create_topup(
     request: Request,
@@ -53,10 +105,8 @@ async def create_topup(
     idempotency_key: Annotated[UUID, Header(alias="Idempotency-Key")],
 ) -> TopupInvoice:
     client_only(claims, response)
+    require_test_payments(request)
     settings = request.app.state.settings
-    if not settings.paymaster_available:
-        raise HTTPException(403, "PayMaster test payments are disabled")
-    service_key: str = settings.paymaster_service_secret.get_secret_value()
     payment_id = uuid4()
     async with db.begin():
         await lock_settings(db, settings)
@@ -85,31 +135,25 @@ async def create_topup(
         assert payment is not None
         if payment.amount != body.amount:
             raise HTTPException(409, "Idempotency key was already used for a different sum")
-        if payment.invoice_url is None:
-            try:
-                async with asyncio.timeout(4):
-                    result = await request.app.state.payments_http.post(
-                        "/internal/v1/payments/invoice",
-                        headers={"X-MAI-Payments-Key": service_key},
-                        json={
-                            "user_id": str(claims.sub),
-                            "amount": body.amount,
-                            "invoice_payload": payment.invoice_payload,
-                        },
-                    )
-                if result.status_code == 422:
-                    raise HTTPException(422, "A Telegram customer account is required")
-                result.raise_for_status()
-                url = result.json()
-            except (httpx.HTTPError, TimeoutError, ValueError):
-                raise HTTPException(
-                    503, "Could not create a Telegram invoice; retry safely"
-                ) from None
-            if not valid_invoice_link(url) or len(url) > 256:
-                raise HTTPException(503, "Telegram returned an invalid invoice link")
-            payment.invoice_url = url
-            payment.updated_at = datetime.now(UTC)
-        return TopupInvoice.model_validate(payment)
+        return await current_invoice(request, payment)
+
+
+@router.post("/{payment_id}/invoice", response_model=TopupInvoice)
+async def resume_topup(
+    payment_id: UUID, request: Request, response: Response, claims: Claims, db: Session
+) -> TopupInvoice:
+    client_only(claims, response)
+    require_test_payments(request)
+    async with db.begin():
+        await lock_settings(db, request.app.state.settings)
+        payment = await db.scalar(
+            select(WalletTopup)
+            .where(WalletTopup.id == payment_id, WalletTopup.user_id == claims.sub)
+            .with_for_update()
+        )
+        if payment is None:
+            raise HTTPException(404, "Payment not found")
+        return await current_invoice(request, payment)
 
 
 @router.get("", response_model=list[TopupRead])
