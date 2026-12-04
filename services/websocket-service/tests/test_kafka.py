@@ -42,8 +42,36 @@ def created(order_id: UUID) -> dict:
     }
 
 
+@pytest.mark.parametrize("flexible_booking", [False, True])
+def test_accepts_slot_and_flexible_booking_events(flexible_booking: bool) -> None:
+    order_id = uuid4()
+    event = created(order_id)
+    if flexible_booking:
+        event["payload"]["slot_id"] = None
+    key = str(order_id).encode()
+    assert order_hint(key, json.dumps(event).encode()) == (order_id, 1)
+
+    event["event_type"] = "ORDER_STATUS_UPDATED"
+    event["payload"].update(previous_status="PENDING", status="PREPARING", order_version=2)
+    assert order_hint(key, json.dumps(event).encode()) == (order_id, 2)
+
+    event["event_type"] = "ORDER_CANCELLED"
+    event["payload"].update(previous_status="PREPARING", status="CANCELLED", order_version=3)
+    assert order_hint(key, json.dumps(event).encode()) == (order_id, 3)
+
+
 @pytest.mark.parametrize(
-    "change", ["envelope", "version", "order_version", "status", "key", "duplicate_field"]
+    "change",
+    [
+        "envelope",
+        "version",
+        "order_version",
+        "status",
+        "key",
+        "duplicate_field",
+        "slot_missing",
+        "slot_invalid",
+    ],
 )
 def test_rejects_invalid_v1_events(change: str) -> None:
     order_id = uuid4()
@@ -59,6 +87,10 @@ def test_rejects_invalid_v1_events(change: str) -> None:
         event["payload"]["status"] = "READY"
     elif change == "key":
         key = str(uuid4()).encode()
+    elif change == "slot_missing":
+        event["payload"].pop("slot_id")
+    elif change == "slot_invalid":
+        event["payload"]["slot_id"] = "not-a-uuid"
     body = json.dumps(event).encode()
     if change == "duplicate_field":
         body = b'{"event_version":2,' + body[1:]
@@ -167,10 +199,13 @@ def test_real_kafka_restart_and_independent_groups() -> None:
             enable_auto_commit=False,
         )
 
-        async def produce() -> str:
+        async def produce(*, flexible_booking: bool = False) -> str:
             order_id = uuid4()
+            event = created(order_id)
+            if flexible_booking:
+                event["payload"]["slot_id"] = None
             await producer.send_and_wait(
-                topic, json.dumps(created(order_id)).encode(), key=str(order_id).encode()
+                topic, json.dumps(event).encode(), key=str(order_id).encode()
             )
             return str(order_id)
 
@@ -208,7 +243,7 @@ def test_real_kafka_restart_and_independent_groups() -> None:
                 await asyncio.gather(worker, return_exceptions=True)
                 assert client.unavailable.is_set()
                 hub.disconnect(client_id)
-                while_offline = await produce()
+                while_offline = await produce(flexible_booking=True)
 
                 _, _, replacement = await start_kitchen()
                 assert (await replacement.messages.get())["order_id"] == while_offline

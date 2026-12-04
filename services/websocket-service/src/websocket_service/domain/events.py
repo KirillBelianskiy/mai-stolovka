@@ -28,7 +28,7 @@ class Payload(BaseModel):
 
     order_number: str = Field(min_length=1, max_length=32)
     user_id: EventUUID
-    slot_id: EventUUID
+    slot_id: EventUUID | None
     status: Status
     total_amount: int = Field(strict=True, ge=0, le=2**31 - 1)
     order_version: OrderVersion
