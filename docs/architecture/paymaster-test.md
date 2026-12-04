@@ -164,52 +164,20 @@ sudo python3 infra/production/deploy.py --env-file "$env_file" deploy &&
 sudo python3 infra/production/deploy.py --env-file "$env_file" status
 ```
 
-4. Set the test bot's webhook to exact POST
-   `https://<staging-host>/api/v1/users/internal/v1/telegram/webhook` with the configured secret and
-   subscription to `message` and `pre_checkout_query`. Confirm the bot is dedicated to staging
-   before registering an endpoint. One bot can have one webhook.
+4. Check the exact public webhook for the configured test bot. Add `--register` when the webhook
+   is missing or its secret needs refreshing. The command verifies routing and secret handling
+   before registration, keeps existing update subscriptions, and retains pending updates.
+   It refuses to replace a different webhook on the same bot.
 
 ```bash
-python3 - "$env_file" 'https://REPLACE-WITH-STAGING-HOST/api/v1/users/internal/v1/telegram/webhook' <<'PY'
-import json
-from pathlib import Path
-import sys
-from urllib.error import URLError
-from urllib.parse import urlparse
-from urllib.request import Request, urlopen
-
-config = dict(
-    line.split("=", 1) for line in Path(sys.argv[1]).read_text().splitlines()
-    if "=" in line and not line.lstrip().startswith("#")
-)
-endpoint = urlparse(sys.argv[2])
-if endpoint.scheme != "https" or endpoint.path != "/api/v1/users/internal/v1/telegram/webhook":
-    raise SystemExit("Set the dedicated staging HTTPS webhook URL")
-bot = config["TELEGRAM_BOT_TOKEN"]
-body = {
-    "url": endpoint.geturl(),
-    "secret_token": config["TELEGRAM_WEBHOOK_SECRET"],
-    "allowed_updates": ["message", "pre_checkout_query"],
-    "drop_pending_updates": False,
-}
-try:
-    with urlopen(Request(
-        f"https://api.telegram.org/bot{bot}/setWebhook",
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
-    ), timeout=12) as response:
-        result = json.load(response)
-except (URLError, TimeoutError, ValueError):
-    raise SystemExit("Telegram did not confirm registration") from None
-if result.get("ok") is not True or result.get("result") is not True:
-    raise SystemExit("Telegram did not accept the webhook")
-print("Webhook accepted for the configured test bot")
-PY
+webhook='https://REPLACE-WITH-STAGING-HOST/api/v1/users/internal/v1/telegram/webhook'
+sudo docker compose --project-name mai-food-prod --env-file "$env_file" \
+  -f docker-compose.yml -f docker-compose.prod.yml exec -T user-service \
+  /app/.venv/bin/python - "$webhook" --register < infra/production/configure_paymaster_webhook.py
 ```
 
-Replace the URL argument with the test bot's actual approved ingress before running the command.
-Use the exact public domain configured by Caddy for that isolated deployment and keep the production
-bot's webhook intact. [Telegram setWebhook](https://core.telegram.org/bots/api#setwebhook)
+Use the actual approved hostname. One bot can have one webhook.
+[Telegram setWebhook](https://core.telegram.org/bots/api#setwebhook)
 
 ## Diagnose outbound Telegram connectivity
 
@@ -225,39 +193,64 @@ any proxy credentials out of chat and Git. The setting applies only to the User 
 calls for payments. TLS verification for Telegram stays enabled and internal Order calls remain
 direct. An empty value uses the VM's usual route.
 
-After rolling out the changed User Service configuration, run the following from the VM checkout.
-It reports only a safe outcome. This check reads webhook information without modifying it or
+After rolling out the User Service configuration, run the command above without `--register`.
+This check uses the configured Bot API route and verifies the webhook without changing it or
 creating an invoice.
+
+### Temporary route through a Mac with Telegram access
+
+Use this route when the VM cannot reach the Bot API and the operator's Mac can. It is for a
+supervised test session. A Mac that sleeps, changes networks, or disconnects can interrupt it.
+The SSH listener on the VM binds to loopback. The relay listens on the private Docker bridge
+and accepts only `CONNECT api.telegram.org:443`. TLS terminates at Telegram.
+
+On the Mac, set `vm` to the approved SSH destination and use the key for that VM.
+
+```bash
+vm='DEPLOY_USER@VM_HOST'
+identity="$HOME/.ssh/MAI_FOOD_VM_KEY"
+relay_control="$(mktemp -d /tmp/mai-telegram-ssh.XXXXXX)"
+ssh -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
+  -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+  -i "$identity" -M -S "$relay_control/ssh" -fNT \
+  -R 127.0.0.1:18743:api.telegram.org:443 "$vm"
+```
+
+On the VM, run from the repository root. Reuse the existing relay if it already passes the probe.
+
+```bash
+read -r gateway network < <(
+  sudo docker network inspect --format '{{range .IPAM.Config}}{{println .Gateway .Subnet}}{{end}}' \
+    mai-food-prod_default
+)
+sudo systemd-run --unit=mai-paymaster-telegram-relay \
+  --property="User=$(id -un)" --property=NoNewPrivileges=yes \
+  --property=ProtectSystem=strict --property=ProtectHome=read-only \
+  --property='RestrictAddressFamilies=AF_INET AF_UNIX' \
+  --property=Restart=on-failure --property=RestartSec=2 \
+  /usr/bin/python3 -I "$PWD/infra/production/paymaster_telegram_relay.py" \
+  --bind "$gateway" --network "$network"
+curl -fsS -o /dev/null --max-time 8 --proxy "http://$gateway:18744" https://api.telegram.org/
+```
+
+Back up the protected env file, then set `PAYMASTER_TELEGRAM_PROXY_URL` to
+`http://<Docker bridge gateway>:18744`. Recreate only User Service and verify the webhook with the
+previous command before opening a test invoice.
 
 ```bash
 env_file="$HOME/.config/mai-food/production.env"
+backup="$(mktemp "$HOME/.config/mai-food/production.env.pre-telegram-relay.XXXXXX")"
+cp -p -- "$env_file" "$backup"
+sudoedit "$env_file"
 sudo docker compose --project-name mai-food-prod --env-file "$env_file" \
-  -f docker-compose.yml -f docker-compose.prod.yml exec -T user-service /app/.venv/bin/python - <<'PYTHON'
-import os
-
-import httpx
-
-token = os.environ.get("APP_TELEGRAM_BOT_TOKEN")
-proxy = os.environ.get("APP_PAYMASTER_TELEGRAM_PROXY_URL") or None
-if not token:
-    raise SystemExit("Set the test bot token")
-try:
-    with httpx.Client(proxy=proxy, timeout=6, trust_env=False) as client:
-        response = client.get(f"https://api.telegram.org/bot{token}/getWebhookInfo")
-        result = response.json()
-except (httpx.HTTPError, ValueError):
-    raise SystemExit("Telegram Bot API is unreachable or returned an invalid reply") from None
-if not response.is_success or result.get("ok") is not True:
-    raise SystemExit("Telegram rejected the bot credentials or the request")
-webhook = result["result"]
-allowed = webhook.get("allowed_updates") or []
-if not webhook.get("url", "").endswith("/api/v1/users/internal/v1/telegram/webhook"):
-    raise SystemExit("The bot webhook is missing or uses a different route")
-if allowed and not {"message", "pre_checkout_query"}.issubset(allowed):
-    raise SystemExit("The bot webhook does not accept both payment update types")
-print("Bot API reachable; payment webhook route and update types confirmed")
-PYTHON
+  -f docker-compose.yml -f docker-compose.prod.yml config --quiet &&
+sudo docker compose --project-name mai-food-prod --env-file "$env_file" \
+  -f docker-compose.yml -f docker-compose.prod.yml up -d --no-deps --no-build --wait user-service
 ```
+
+When switching to stable egress, update the proxy setting and recreate User Service first.
+After the webhook check passes through the replacement route, stop `mai-paymaster-telegram-relay`
+on the VM and close the Mac tunnel with `ssh -S "$relay_control/ssh" -O exit "$vm"`.
 
 ## Manual acceptance
 
