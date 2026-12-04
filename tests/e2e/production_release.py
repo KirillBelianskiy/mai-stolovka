@@ -14,6 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from urllib.request import HTTPSHandler
+from uuid import uuid4
 
 import mvp_acceptance as acceptance
 
@@ -40,6 +41,7 @@ class Stack(acceptance.Stack):
         self.staff = f"https://{KITCHEN}:{self.port}"
         self.context = ssl.create_default_context()
         self.secret = secrets.token_hex(24)
+        self.payment_key = secrets.token_hex(32)
         private = (
             acceptance.command(
                 ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072"]
@@ -51,6 +53,9 @@ class Stack(acceptance.Stack):
         with env_file.open("a") as stream:
             stream.write("PROD_KITCHEN_CIDRS=172.16.0.0/12 192.168.0.0/16 127.0.0.1/32\n")
             stream.write("PROD_WEBHOOK_ENABLED=true\n")
+            stream.write("PAYMASTER_TEST_ENABLED=true\n")
+            stream.write(f"PAYMASTER_SERVICE_SECRET={self.payment_key}\n")
+            stream.write("TELEGRAM_PAYMENT_PROVIDER_TOKEN=10000:TEST:synthetic\n")
             stream.write(
                 f"NOTIFICATION_SIGNING_KEY_BASE64={base64.b64encode(private.encode()).decode()}\n"
             )
@@ -64,7 +69,11 @@ class Stack(acceptance.Stack):
             + base64.b64encode(public.encode()).decode()
             + "\n",
         )
-        env_file.write_text(text)
+        token = "10000:local-acceptance-" + secrets.token_hex(32)
+        env_file.write_text(
+            text.replace(f"TELEGRAM_BOT_TOKEN={self.token}", f"TELEGRAM_BOT_TOKEN={token}")
+        )
+        self.token = token
         env_file.chmod(0o600)
         # Only TLS issuer changes; every production route is read directly from this checkout.
         source = (ROOT / "infra/production/Caddyfile").read_text()
@@ -84,6 +93,21 @@ class Stack(acceptance.Stack):
     volumes:
       - {self.caddy}:/etc/caddy/Caddyfile:ro
   user-service:
+    command:
+      - /app/.venv/bin/uvicorn
+      - paymaster_fixture:create_fixture_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --no-proxy-headers
+      - --root-path
+      - /api/v1/users
+      - --app-dir
+      - /release-test
+    volumes:
+      - {ROOT / "tests/e2e/paymaster_fixture.py"}:/release-test/paymaster_fixture.py:ro
     environment:
       APP_SESSION_COOKIE_ALLOWED_ORIGINS: {self.customer}
   websocket-service:
@@ -825,6 +849,82 @@ asyncio.run(main())
         acceptance.require(order["status"] == "COMPLETED", "upgrade lost order")
         self.delivery()
 
+    def paymaster_test_topup(self):
+        stack = self.stack
+        wallet = "/api/v1/orders/wallet"
+        path = wallet + "/topups"
+        secret = {"X-Telegram-Bot-Api-Secret-Token": stack.secret}
+        request_key = str(uuid4())
+        old, _ = self.http("GET", wallet, 200, "CLIENT_B")
+        acceptance.require(old["paymaster_test_enabled"], "PayMaster TEST disabled in the gate")
+        topup, _ = self.http("POST", path, 201, "CLIENT_B", {"amount": 30000}, request_key)
+        repeat, _ = self.http("POST", path, 201, "CLIENT_B", {"amount": 30000}, request_key)
+        acceptance.require(
+            topup == repeat
+            and topup["status"] == "PENDING"
+            and topup["invoice_url"] == "https://t.me/$production-test-invoice",
+            "stable fake Telegram invoice",
+        )
+        detail = f"{path}/{topup['id']}"
+        self.http("GET", detail, 404, "CLIENT_A")
+        stack.request(
+            "POST",
+            "/api/v1/orders/internal/v1/payments/successful",
+            404,
+            body={},
+            headers={"X-MAI-Payments-Key": stack.payment_key},
+        )
+        stack.request("POST", "/api/v1/users/internal/v1/payments/invoice", 404, body={})
+        common = {
+            "invoice_payload": "mai-topup-v1:" + topup["id"].replace("-", ""),
+            "total_amount": 30000,
+            "currency": "RUB",
+        }
+        stack.request(
+            "POST",
+            WEBHOOK,
+            204,
+            headers=secret,
+            body={
+                "update_id": 10001,
+                "pre_checkout_query": {
+                    **common,
+                    "id": "synthetic-pre-checkout",
+                    "from": {"id": 900002},
+                },
+            },
+        )
+        update = {
+            "update_id": 10002,
+            "message": {
+                "from": {"id": 900002},
+                "chat": {"id": 900002, "type": "private"},
+                "date": int(time.time()),
+                "successful_payment": {
+                    **common,
+                    "telegram_payment_charge_id": "synthetic-telegram-charge",
+                    "provider_payment_charge_id": "synthetic-provider-charge",
+                },
+            },
+        }
+        stack.request("POST", WEBHOOK, 403, body=update)
+        stack.request("POST", WEBHOOK, 204, headers=secret, body=update)
+        stack.request("POST", WEBHOOK, 204, headers=secret, body=update)
+        deadline = time.monotonic() + 12
+        while True:
+            state, _ = self.http("GET", detail, 200, "CLIENT_B")
+            if state["status"] == "PAID":
+                break
+            acceptance.require(time.monotonic() < deadline, "PayMaster receipt was not settled")
+            time.sleep(0.25)
+        history, _ = self.http("GET", path, 200, "CLIENT_B")
+        current, _ = self.http("GET", wallet, 200, "CLIENT_B")
+        acceptance.require(
+            history == [state] and current["balance"] == old["balance"] + 30000,
+            "PayMaster TEST credit was not delivered exactly once",
+        )
+        return {"topups": len(history), "credit_minor_units": current["balance"] - old["balance"]}
+
     def logs(self):
         probe = "release-log-probe"
         marker = "release-sensitive-" + secrets.token_hex(12)
@@ -851,6 +951,7 @@ asyncio.run(main())
             and marker not in logs
             and self.stack.secret not in logs
             and self.stack.token not in logs
+            and self.stack.payment_key not in logs
             and all(token not in logs for token in self.tokens.values()),
             "credential leaked to edge logs",
         )
@@ -892,6 +993,7 @@ def main():
             ("staff preparation, READY and issuance with WSS", journey.staff_flow),
             ("one fake READY delivery", journey.delivery),
             ("upgrade on same volumes", journey.upgrade),
+            ("PayMaster TEST via fake Bot API", journey.paymaster_test_topup),
             ("credential-free request logs", journey.logs),
         ]
         try:

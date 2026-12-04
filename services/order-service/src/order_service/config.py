@@ -9,6 +9,18 @@ class Settings(BaseSettings):
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
     kafka_bootstrap_servers: str = "localhost:9092"
     demo_payments_enabled: bool = False
+    paymaster_test_enabled: bool = False
+    paymaster_service_secret: SecretStr | None = None
+    payment_user_base_url: str = "http://user-service:8000"
+
+    @property
+    def paymaster_available(self) -> bool:
+        return (
+            self.paymaster_test_enabled
+            and self.demo_payments_enabled
+            and self.paymaster_service_secret is not None
+            and len(self.paymaster_service_secret.get_secret_value()) >= 64
+        )
 
     jwt_public_key_base64: SecretStr | None = None
     jwt_issuer: str = "mai-food-users"

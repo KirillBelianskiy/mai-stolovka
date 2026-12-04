@@ -113,6 +113,9 @@ Real Telegram access requires HTTPS, bot configuration, and recipient permission
 
 For the isolated Mac deployment workstream, see [Mac staging](docs/deployment/mac-staging.md).
 
+PayMaster TEST wallet top-ups are disabled by default. See the
+[PayMaster TEST integration guide](docs/architecture/paymaster-test.md) for setup and acceptance.
+
 ## Backend development and checks
 
 Example for User Service; repeat in each of the five service directories:

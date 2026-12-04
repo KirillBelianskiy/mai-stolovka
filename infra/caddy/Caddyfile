@@ -16,7 +16,8 @@ import routes.caddy
 	request_body {
 		max_size 1048576
 	}
-	@private path /api/v1/users/internal/v1/notification-recipients /api/v1/users/internal/v1/notification-recipients/* /api/v1/orders/internal /api/v1/orders/internal/*
+	request_header -X-MAI-Payments-Key
+	@private path /api/v1/users/internal/v1/payments /api/v1/users/internal/v1/payments/* /api/v1/users/internal/v1/notification-recipients /api/v1/users/internal/v1/notification-recipients/* /api/v1/orders/internal /api/v1/orders/internal/*
 	respond @private 404
 	@staff_login {
 		method POST

@@ -188,6 +188,7 @@ class StackSmokeTests(unittest.TestCase):
                 "user_sessions",
                 "telegram_recipient_permissions",
                 "telegram_update_receipts",
+                "telegram_payment_receipts",
                 "recipient_block_reports",
             },
             "menu": {"categories", "menu_items"},
@@ -213,6 +214,7 @@ class StackSmokeTests(unittest.TestCase):
                 "demo_wallets",
                 "demo_credit_requests",
                 "demo_ledger",
+                "wallet_topups",
             },
         }
         for prefix, _ in DATABASES:

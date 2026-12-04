@@ -184,15 +184,52 @@ class DemoCreditRequest(Base):
     response_body: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
 
 
+class WalletTopup(Base):
+    __tablename__ = "wallet_topups"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="wallet_topup_client_key"),
+        CheckConstraint("amount BETWEEN 10000 AND 500000", name="wallet_topup_amount"),
+        CheckConstraint(
+            "currency = 'RUB' AND provider = 'PAYMASTER_TEST'", name="wallet_topup_provider"
+        ),
+        CheckConstraint(
+            "(status = 'PENDING' AND paid_at IS NULL AND telegram_payment_charge_id IS NULL "
+            "AND provider_payment_charge_id IS NULL) OR "
+            "(status = 'PAID' AND paid_at IS NOT NULL AND telegram_payment_charge_id IS NOT NULL "
+            "AND provider_payment_charge_id IS NOT NULL AND pre_checkout_query_id IS NOT NULL)",
+            name="wallet_topup_status",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(index=True)
+    amount: Mapped[int]
+    currency: Mapped[str] = mapped_column(String(3), server_default="RUB")
+    provider: Mapped[str] = mapped_column(String(20), server_default="PAYMASTER_TEST")
+    status: Mapped[str] = mapped_column(String(7), server_default="PENDING")
+    invoice_payload: Mapped[str] = mapped_column(String(64), unique=True)
+    invoice_url: Mapped[str | None] = mapped_column(String(256))
+    idempotency_key: Mapped[UUID]
+    pre_checkout_query_id: Mapped[str | None] = mapped_column(String(256))
+    telegram_payment_charge_id: Mapped[str | None] = mapped_column(String(256), unique=True)
+    provider_payment_charge_id: Mapped[str | None] = mapped_column(String(256), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class DemoLedger(Base):
     __tablename__ = "demo_ledger"
     __table_args__ = (
         CheckConstraint("amount >= 0", name="demo_ledger_nonnegative_amount"),
-        CheckConstraint("kind IN ('CREDIT','DEBIT','REFUND')", name="demo_ledger_kind"),
+        CheckConstraint("kind IN ('CREDIT','DEBIT','REFUND','TOPUP')", name="demo_ledger_kind"),
         CheckConstraint(
             "(kind = 'CREDIT' AND credit_key IS NOT NULL AND order_id IS NULL "
-            "AND actor_id IS NOT NULL AND amount > 0) OR "
-            "(kind IN ('DEBIT','REFUND') AND order_id IS NOT NULL AND credit_key IS NULL)",
+            "AND actor_id IS NOT NULL AND topup_id IS NULL AND amount > 0) OR "
+            "(kind IN ('DEBIT','REFUND') AND order_id IS NOT NULL AND credit_key IS NULL "
+            "AND topup_id IS NULL) OR "
+            "(kind = 'TOPUP' AND topup_id IS NOT NULL AND order_id IS NULL "
+            "AND credit_key IS NULL AND actor_id IS NULL AND amount > 0)",
             name="demo_ledger_reference",
         ),
         UniqueConstraint("order_id", "kind", name="demo_order_ledger_once"),
@@ -207,4 +244,7 @@ class DemoLedger(Base):
         ForeignKey("demo_credit_requests.key", ondelete="RESTRICT")
     )
     actor_id: Mapped[UUID | None]
+    topup_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("wallet_topups.id", ondelete="RESTRICT"), unique=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

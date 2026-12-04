@@ -18,7 +18,10 @@ test("wallet reads only authoritative own synthetic RUB funds with no caching", 
     assert.equal(init.headers.Authorization, "Bearer token");
     return Response.json(wallet);
   });
-  assert.deepEqual(result, wallet);
+  assert.deepEqual(result, { ...wallet, paymaster_test_enabled: false });
+  const enabled = await loadWallet(user, "token", undefined, async () =>
+    Response.json({ ...wallet, paymaster_test_enabled: true }));
+  assert.equal(enabled.paymaster_test_enabled, true);
 });
 test("wallet rejects foreign identity, unsafe amounts and ambiguous payment mode", async () => {
   for (const patch of [{ user_id: other }, { balance: -1 }, { balance: 1.5 }, { balance: 2 ** 31 }, { demo: false }, { currency: "USD" }, { checkout_payment_enabled: "true" }]) {

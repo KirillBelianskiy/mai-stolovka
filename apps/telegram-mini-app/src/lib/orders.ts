@@ -26,6 +26,7 @@ export type Wallet = {
   currency: "RUB";
   demo: true;
   checkout_payment_enabled: boolean;
+  paymaster_test_enabled: boolean;
 };
 export type Order = {
   id: string;
@@ -210,8 +211,51 @@ export async function loadWallet(
       typeof row.checkout_payment_enabled !== "boolean")
     throw new Error("Invalid own demo wallet");
   return { user_id: uuid(row.user_id), balance: integer(row.balance), currency: "RUB",
-    demo: true, checkout_payment_enabled: row.checkout_payment_enabled };
+    demo: true, checkout_payment_enabled: row.checkout_payment_enabled,
+    paymaster_test_enabled: row.paymaster_test_enabled === true };
 }
+export type Topup = {
+  id: string;
+  amount: number;
+  status: "PENDING" | "PAID";
+  created_at: string;
+};
+
+function parseTopup(value: unknown): Topup {
+  const row = object(value);
+  if (row.currency !== "RUB" || row.provider !== "PAYMASTER_TEST" ||
+      (row.status !== "PENDING" && row.status !== "PAID"))
+    throw new Error("Invalid test top-up");
+  return {
+    id: uuid(row.id), amount: integer(row.amount, 1),
+    status: row.status, created_at: date(row.created_at),
+  };
+}
+
+export async function createTopup(
+  token: string, amount: number, key: string,
+): Promise<Topup & { invoice_url: string | null }> {
+  const row = object(await request("/wallet/topups", token, {
+    method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ amount }),
+  }));
+  const link = row.invoice_url;
+  if (link !== null && (typeof link !== "string" || !/^https:\/\/t\.me\/(?:\$|invoice\/)[\w=-]+$/.test(link)))
+    throw new Error("Invalid Telegram invoice link");
+  return { ...parseTopup(row), invoice_url: link };
+}
+
+export async function loadTopup(token: string, id: string, signal?: AbortSignal): Promise<Topup> {
+  const result = parseTopup(await request(`/wallet/topups/${id}`, token, { signal }));
+  if (result.id !== id) throw new Error("Unexpected test top-up ID");
+  return result;
+}
+
+export async function loadTopups(token: string, offset: number, signal?: AbortSignal): Promise<Topup[]> {
+  const result = await request(`/wallet/topups?limit=20&offset=${offset}`, token, { signal });
+  if (!Array.isArray(result)) throw new Error("Invalid top-up history");
+  return result.map(parseTopup);
+}
+
 export async function createOrder(
   intent: CheckoutIntent,
   token: string,

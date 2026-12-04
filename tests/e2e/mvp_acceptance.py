@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import socket
 import subprocess
@@ -113,7 +114,7 @@ def require(condition, label):
 
 
 def launch_data(token, user_id):
-    if not token.startswith("local-acceptance:"):
+    if not re.fullmatch(r"(?:local-acceptance:|10000:local-acceptance-)[0-9a-f]{64}", token):
         raise ValueError("Only a generated acceptance signing key is supported")
     fields = {
         "auth_date": str(int(datetime.now(UTC).timestamp())),

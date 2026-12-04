@@ -1,6 +1,8 @@
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
+import httpx
 from asyncpg.exceptions import PostgresError  # type: ignore[import-untyped]
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -8,6 +10,8 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from user_service.api.accounts import router as business_router
 from user_service.api.health import router
+from user_service.api.payments import PaymentGateway, run_payment_receipts
+from user_service.api.payments import router as payment_router
 from user_service.api.recipients import router as recipient_router
 from user_service.config import Settings
 from user_service.infrastructure.database import Database
@@ -27,7 +31,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.database = database
         try:
-            yield
+            async with httpx.AsyncClient(trust_env=False) as http:
+                gateway = PaymentGateway(settings, http)
+                app.state.payments = gateway
+                worker = (
+                    asyncio.create_task(run_payment_receipts(database, gateway))
+                    if database is not None
+                    and settings.paymaster_service_secret is not None
+                    and settings.paymaster_service_secret.get_secret_value()
+                    else None
+                )
+                try:
+                    yield
+                finally:
+                    if worker is not None:
+                        worker.cancel()
+                        with suppress(asyncio.CancelledError):
+                            await worker
         finally:
             if database is not None:
                 await database.close()
@@ -51,4 +71,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(router)
     app.include_router(business_router)
     app.include_router(recipient_router)
+    app.include_router(payment_router)
     return app
