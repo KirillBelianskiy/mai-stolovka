@@ -53,7 +53,7 @@ def gateway(integration_client, monkeypatch):
         calls = []
         order_status = 204
 
-        async def post(self, url, *, json, headers=None):
+        async def post(self, url, *, json, headers=None, timeout=None):
             method = url.rsplit("/", 1)[1]
             self.calls.append((method, json, headers))
             request = httpx.Request("POST", url)
@@ -70,6 +70,7 @@ def gateway(integration_client, monkeypatch):
 
     stub = Stub()
     monkeypatch.setattr(gateway.http, "post", stub.post)
+    monkeypatch.setattr(gateway.telegram_http, "post", stub.post)
     return gateway, stub
 
 

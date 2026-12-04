@@ -100,7 +100,7 @@ import routes.caddy
 			}
 		}
 
-		@orders expression `({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})?$|availability$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|wallet/topups$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)'))`
+		@orders expression `({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})?$|availability$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/invoice)?$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)'))`
 		handle @orders {
 			import customer_guard
 			uri strip_prefix /api/v1/orders

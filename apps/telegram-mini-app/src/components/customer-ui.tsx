@@ -27,11 +27,12 @@ export function BottomAction({ children }: { children: ReactNode }) {
   return <div className="bottom-action">{children}</div>;
 }
 
-export function Sheet({ title, onDismiss, children, alert = false }: {
+export function Sheet({ title, onDismiss, children, alert = false, className = "" }: {
   title: string;
   onDismiss: () => void;
   children: ReactNode;
   alert?: boolean;
+  className?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const back = useContext(BackContext);
@@ -48,7 +49,7 @@ export function Sheet({ title, onDismiss, children, alert = false }: {
   useEffect(() => back?.register(onDismiss), [back, onDismiss]);
   return (
     <dialog
-      className="customer-sheet"
+      className={`customer-sheet ${className}`.trim()}
       ref={dialog}
       role={alert ? "alertdialog" : undefined}
       aria-label={title}

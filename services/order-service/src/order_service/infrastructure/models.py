@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -216,6 +216,16 @@ class WalletTopup(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def invoice_state(self) -> Literal["PAID", "CONFIRMING", "EXPIRED", "OPEN", "UNISSUED"]:
+        if self.status == "PAID":
+            return "PAID"
+        if self.pre_checkout_query_id is not None:
+            return "CONFIRMING"
+        if self.created_at <= datetime.now(UTC) - timedelta(hours=24):
+            return "EXPIRED"
+        return "OPEN" if self.invoice_url is not None else "UNISSUED"
 
 
 class DemoLedger(Base):

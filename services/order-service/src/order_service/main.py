@@ -38,7 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.menu = menu
         try:
             async with httpx.AsyncClient(
-                base_url=settings.payment_user_base_url, trust_env=False
+                base_url=settings.payment_user_base_url, timeout=8, trust_env=False
             ) as payments:
                 app.state.payments_http = payments
                 yield

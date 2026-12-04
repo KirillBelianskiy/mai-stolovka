@@ -1,5 +1,6 @@
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,6 +28,7 @@ class TopupRead(BaseModel):
     currency: str
     provider: str
     status: str
+    invoice_state: Literal["PAID", "CONFIRMING", "EXPIRED", "OPEN", "UNISSUED"]
     created_at: datetime
     updated_at: datetime
     paid_at: datetime | None
@@ -74,7 +76,7 @@ async def approve_checkout(db: AsyncSession, event: PreCheckout) -> bool:
         return False
     if payment.pre_checkout_query_id is not None:
         return payment.pre_checkout_query_id == event.query_id
-    if payment.created_at < datetime.now(UTC) - timedelta(hours=24):
+    if payment.invoice_state == "EXPIRED":
         return False
     wallet = await lock_wallet(db, payment.user_id)
     if (

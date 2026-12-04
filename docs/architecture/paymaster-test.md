@@ -22,7 +22,7 @@ operator must verify that it was issued for **PayMaster TEST** for the same bot.
 
 User Service owns Telegram identities, calls Telegram, and stores inbound receipts. Order Service
 owns invoices, checkout approval, balances and the ledger. The services use a dedicated shared
-secret on their private Compose network. Caddy exposes the three customer wallet operations and the
+secret on their private Compose network. Caddy exposes four customer wallet operations and the
 existing exact POST webhook. The Mini App uses `Telegram.WebApp.openInvoice` when available and
 the existing Telegram bridge otherwise. Both open the native invoice form. The bridge avoids storing
 signed launch data in browser storage.
@@ -54,13 +54,14 @@ sequenceDiagram
 ## Customer API
 
 All routes below start with `/api/v1/orders` and require a customer access token. The wallet response
-contains `paymaster_test_enabled`. The three endpoints return `Cache-Control: no-store` on success.
+contains `paymaster_test_enabled`. The four endpoints return `Cache-Control: no-store` on success.
 
 | Method and path | Request and result |
 | --- | --- |
 | `POST /wallet/topups` | JSON `{"amount":30000}` plus UUID `Idempotency-Key`. Returns 201 and the owned transaction with its Telegram link. Same account, key and amount reuse the transaction. A changed amount returns 409. |
 | `GET /wallet/topups` | Owned history, newest first. Optional `limit` (1–50, default 20) and `offset` (default 0). |
 | `GET /wallet/topups/{id}` | Current status of an owned transaction. Foreign IDs and unknown IDs both return 404. |
+| `POST /wallet/topups/{id}/invoice` | Resume an owned invoice from history. Retries use the original payment identifier and payload. A settled or awaiting-confirmation payment returns its state without reopening the invoice. |
 
 User Service resolves the Telegram payer to the internal customer UUID. Order Service matches the
 UUID, invoice payload, currency, amount, and pending state. It approves one distinct pre-checkout
@@ -209,6 +210,54 @@ PY
 Replace the URL argument with the test bot's actual approved ingress before running the command.
 Use the exact public domain configured by Caddy for that isolated deployment and keep the production
 bot's webhook intact. [Telegram setWebhook](https://core.telegram.org/bots/api#setwebhook)
+
+## Diagnose outbound Telegram connectivity
+
+A top-up may appear in history with no invoice after Telegram egress fails. The Mini App shows
+**Счёт не создан** and offers **Повторить выпуск счёта**. Retrying from history keeps the original
+transaction and payment payload. Creating the invoice never credits the wallet.
+
+The User container needs outbound HTTPS to `api.telegram.org:443` for both `createInvoiceLink`
+and `answerPreCheckoutQuery`. If that destination is unreachable from the VM, configure an
+operator-managed HTTP(S) CONNECT proxy reachable from the User container. Set the optional
+`PAYMASTER_TELEGRAM_PROXY_URL` in the protected environment file. Use an explicit port and keep
+any proxy credentials out of chat and Git. The setting applies only to the User Service's Bot API
+calls for payments. TLS verification for Telegram stays enabled and internal Order calls remain
+direct. An empty value uses the VM's usual route.
+
+After rolling out the changed User Service configuration, run the following from the VM checkout.
+It reports only a safe outcome. This check reads webhook information without modifying it or
+creating an invoice.
+
+```bash
+env_file="$HOME/.config/mai-food/production.env"
+sudo docker compose --project-name mai-food-prod --env-file "$env_file" \
+  -f docker-compose.yml -f docker-compose.prod.yml exec -T user-service /app/.venv/bin/python - <<'PYTHON'
+import os
+
+import httpx
+
+token = os.environ.get("APP_TELEGRAM_BOT_TOKEN")
+proxy = os.environ.get("APP_PAYMASTER_TELEGRAM_PROXY_URL") or None
+if not token:
+    raise SystemExit("Set the test bot token")
+try:
+    with httpx.Client(proxy=proxy, timeout=6, trust_env=False) as client:
+        response = client.get(f"https://api.telegram.org/bot{token}/getWebhookInfo")
+        result = response.json()
+except (httpx.HTTPError, ValueError):
+    raise SystemExit("Telegram Bot API is unreachable or returned an invalid reply") from None
+if not response.is_success or result.get("ok") is not True:
+    raise SystemExit("Telegram rejected the bot credentials or the request")
+webhook = result["result"]
+allowed = webhook.get("allowed_updates") or []
+if not webhook.get("url", "").endswith("/api/v1/users/internal/v1/telegram/webhook"):
+    raise SystemExit("The bot webhook is missing or uses a different route")
+if allowed and not {"message", "pre_checkout_query"}.issubset(allowed):
+    raise SystemExit("The bot webhook does not accept both payment update types")
+print("Bot API reachable; payment webhook route and update types confirmed")
+PYTHON
+```
 
 ## Manual acceptance
 
