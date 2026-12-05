@@ -961,9 +961,9 @@ asyncio.run(main())
         )
         with (stack.directory / "synthetic.env").open("a") as stream:
             stream.write(
-                "YOOKASSA_TEST_ENABLED=true\\n"
-                "YOOKASSA_TEST_SHOP_ID=100500\\n"
-                "YOOKASSA_TEST_SECRET=test_synthetic_release\\n"
+                "YOOKASSA_TEST_ENABLED=true\n"
+                "YOOKASSA_TEST_SHOP_ID=100500\n"
+                "YOOKASSA_TEST_SECRET=test_synthetic_release\n"
             )
         stack.run(
             "up", "-d", "--no-deps", "--force-recreate", "--wait", "order-service", timeout=90
