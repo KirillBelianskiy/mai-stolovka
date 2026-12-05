@@ -1,5 +1,6 @@
 "use client";
 
+import { kitchenPaymentLabel } from "../lib/kitchen";
 import {
   AlertCircle,
   ArrowRight,
@@ -543,7 +544,7 @@ export default function Home() {
               <OrderArt status={focused.status}/><span>{STATUS_LABELS[focused.status]}</span><h2>{focused.order_number}</h2>
               <p>{bookingLabel(focused)} МСК</p>
               <ul>{focused.items.map(item=><li key={item.id}><DishThumb key={item.menu_item_id} id={item.menu_item_id} token={session.token}/><b>{item.name_at_moment}</b><small>{item.quantity} ×</small><strong>{formatMoney(item.price_at_moment*item.quantity)}</strong></li>)}</ul>
-              <p>{focused.payment_status==="DEMO_PAID" ? "Оплачено с демонстрационного баланса" : focused.payment_status==="DEMO_REFUNDED" ? "Демонстрационные средства возвращены" : focused.payment_status==="NOT_REQUIRED" ? "Оплата не требуется" : "Данные об оплате не получены"}</p>
+              <p>{kitchenPaymentLabel(focused.payment_status)}</p>
               <footer><div>Итого <strong>{formatMoney(focused.total_amount)}</strong></div>
               {action && <button className="counter-primary" disabled={!fresh||busyId!==null} onClick={()=>void updateStatus(focused,action)}><Check size={18}/>{busyId===focused.id?"Сохраняем…":action==="PREPARING"?"Начать приготовление":action==="READY"?"Отметить готовым":"Подтвердить выдачу"}</button>}
               {canCancel(focused,role)&&<button disabled={!fresh||busyId!==null} onClick={()=>setCancelCandidate(focused)}>Отменить заказ</button>}</footer>

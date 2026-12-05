@@ -30,12 +30,12 @@ test("wallet rejects foreign identity, unsafe amounts and ambiguous payment mode
   await assert.rejects(loadWallet(user, "t", undefined, async () => new Response("unavailable", { status: 503 })));
 });
 test("payment evidence distinguishes paid, refunded, not required and missing legacy evidence", () => {
-  for (const status of ["NOT_REQUIRED", "DEMO_PAID", "DEMO_REFUNDED"]) {
-    const value = decodeOrder({ ...order, status: status === "DEMO_REFUNDED" ? "CANCELLED" : "PENDING", payment_status: status }, user);
+  for (const status of ["NOT_REQUIRED", "DEMO_PAID", "DEMO_REFUNDED", "PAID", "REFUND_PENDING", "REFUNDED", "REFUND_FAILED"]) {
+    const value = decodeOrder({ ...order, status: ["DEMO_REFUNDED", "REFUND_PENDING", "REFUNDED", "REFUND_FAILED"].includes(status) ? "CANCELLED" : "PENDING", payment_status: status }, user);
     assert.equal(value.payment_status, status);
     assert.ok(paymentLabel(value.payment_status));
   }
   assert.equal(decodeOrder(order, user).payment_status, "UNKNOWN");
   assert.match(paymentLabel("UNKNOWN"), /не получены/);
-  for (const payment_status of ["PAID", null, true, "DEMO_REFUNDED"]) assert.throws(() => decodeOrder({ ...order, payment_status }, user));
+  for (const payment_status of ["UNKNOWN_VALUE", null, true, "DEMO_REFUNDED", "REFUND_PENDING", "REFUNDED"]) assert.throws(() => decodeOrder({ ...order, payment_status }, user));
 });

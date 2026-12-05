@@ -31,7 +31,8 @@ export type Order = {
   slot_end_time: string | null;
   status: OrderStatus;
   total_amount: number;
-  payment_status?: "NOT_REQUIRED" | "DEMO_PAID" | "DEMO_REFUNDED";
+  payment_status?: "NOT_REQUIRED" | "DEMO_PAID" | "DEMO_REFUNDED" |
+    "PAID" | "REFUND_PENDING" | "REFUNDED" | "REFUND_FAILED";
   version: number;
   created_at: string;
   items: Array<{
@@ -138,4 +139,17 @@ export function canCancel(order: Order, role: StaffRole): boolean {
 
 export function isStaffRole(role: StaffRole): boolean {
   return role === "COOK" || role === "CASHIER" || role === "ADMIN";
+}
+
+export function kitchenPaymentLabel(status: Order["payment_status"]): string {
+  switch (status) {
+    case "NOT_REQUIRED": return "Оплата не требуется";
+    case "DEMO_PAID": return "Оплачено с демонстрационного баланса";
+    case "DEMO_REFUNDED": return "Демонстрационные средства возвращены";
+    case "PAID": return "Оплачено картой";
+    case "REFUND_PENDING": return "Возврат обрабатывается";
+    case "REFUNDED": return "Оплата возвращена";
+    case "REFUND_FAILED": return "Возврат требует проверки";
+    default: return "Данные об оплате не получены";
+  }
 }

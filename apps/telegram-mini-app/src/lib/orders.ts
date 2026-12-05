@@ -11,12 +11,16 @@ export const STATUS_LABELS = {
   CANCELLED: "Отменён",
 } as const;
 export type OrderStatus = keyof typeof STATUS_LABELS;
-export type PaymentStatus = "NOT_REQUIRED" | "DEMO_PAID" | "DEMO_REFUNDED" | "UNKNOWN";
+export type PaymentStatus = "NOT_REQUIRED" | "DEMO_PAID" | "DEMO_REFUNDED" | "PAID" | "REFUND_PENDING" | "REFUNDED" | "REFUND_FAILED" | "UNKNOWN";
 export function paymentLabel(status: PaymentStatus): string {
   return {
     NOT_REQUIRED: "Оплата не требовалась",
     DEMO_PAID: "Оплачено демосредствами",
     DEMO_REFUNDED: "Демосредства возвращены",
+    PAID: "Оплачено картой",
+    REFUND_PENDING: "Возврат обрабатывается",
+    REFUNDED: "Оплата возвращена",
+    REFUND_FAILED: "Возврат требует проверки",
     UNKNOWN: "Данные об оплате не получены",
   }[status];
 }
@@ -110,8 +114,8 @@ function date(value: unknown): string {
 export function decodeOrder(value: unknown, accountId: string): Order {
   const row = object(value);
   const payment = row.payment_status === undefined ? "UNKNOWN" : row.payment_status;
-  if ((row.payment_status !== undefined && !["NOT_REQUIRED", "DEMO_PAID", "DEMO_REFUNDED"].includes(payment as string)) ||
-      (payment === "DEMO_REFUNDED" && row.status !== "CANCELLED"))
+  if ((row.payment_status !== undefined && !["NOT_REQUIRED", "DEMO_PAID", "DEMO_REFUNDED", "PAID", "REFUND_PENDING", "REFUNDED", "REFUND_FAILED"].includes(payment as string)) ||
+      (["DEMO_REFUNDED", "REFUND_PENDING", "REFUNDED", "REFUND_FAILED"].includes(payment as string) && row.status !== "CANCELLED"))
     throw new Error("Invalid payment evidence");
   if (
     uuid(row.user_id) !== accountId ||
@@ -198,8 +202,66 @@ async function request(
     }
     throw new OrderApiError(response.status, code, total);
   }
-  return response.json();
+  return response.status === 204 ? null : response.json();
 }
+export type SavedCard = { id: string; last4: string; scheme: string | null };
+const checkoutStates = ["pending", "paid", "canceled", "expired", "abandoned", "review",
+  "refund_pending", "refunded", "refund_failed"] as const;
+export type DirectCheckout = {
+  id: string;
+  state: typeof checkoutStates[number];
+  amount: number;
+  expires_at: string;
+  confirmation_token: string | null;
+  order_id: string | null;
+};
+function directCheckout(value: unknown): DirectCheckout {
+  const row = object(value);
+  const state = checkoutStates.find((option) => option === row.state);
+  if (!state) throw new Error("Invalid checkout status");
+  return {
+    id: uuid(row.id), amount: integer(row.amount), state,
+    expires_at: date(row.expires_at),
+    confirmation_token: row.confirmation_token === null ? null : text(row.confirmation_token, 256),
+    order_id: row.order_id === null ? null : uuid(row.order_id),
+  };
+}
+export async function loadPaymentMethods(token: string, signal?: AbortSignal) {
+  const data = object(await request("/checkout/methods", token, { signal }));
+  if (typeof data.enabled !== "boolean" || !Array.isArray(data.cards)) throw new Error("Invalid payment methods");
+  const cards: SavedCard[] = data.cards.map((value) => {
+    const row = object(value);
+    const last4 = text(row.last4, 4);
+    if (!/^[0-9]{4}$/.test(last4)) throw new Error("Invalid saved card");
+    return { id: uuid(row.id), last4, scheme: row.scheme === null ? null : text(row.scheme, 32) };
+  });
+  return { enabled: data.enabled, cards };
+}
+export async function removeSavedCard(token: string, id: string) {
+  await request("/checkout/methods/" + uuid(id), token, { method: "DELETE" });
+}
+export async function beginDirectCheckout(intent: CheckoutIntent, token: string) {
+  return directCheckout(await request("/checkout", token, {
+    method: "POST",
+    headers: { "Idempotency-Key": intent.key },
+    body: JSON.stringify({ order: intent.body, saved_card_id: intent.saved_card_id ?? null }),
+  }));
+}
+export async function loadDirectCheckout(token: string, id: string, signal?: AbortSignal) {
+  return directCheckout(await request("/checkout/" + uuid(id), token, { signal }));
+}
+export async function loadCheckoutByKey(token: string, key: string, signal?: AbortSignal) {
+  const data = await request("/checkout/request/" + uuid(key), token, { signal });
+  return data === null ? null : directCheckout(data);
+}
+export async function loadActiveCheckout(token: string, signal?: AbortSignal) {
+  const data = await request("/checkout/active", token, { signal });
+  return data === null ? null : directCheckout(data);
+}
+export async function abandonDirectCheckout(token: string, id: string) {
+  return directCheckout(await request("/checkout/" + uuid(id), token, { method: "DELETE" }));
+}
+
 export async function loadWallet(
   accountId: string,
   token: string,
@@ -438,6 +500,11 @@ export function formatSlot(start: string, end: string): string {
 export function orderFailure(error: unknown): string {
   if (error instanceof OrderApiError) {
     const messages: Record<string, string> = {
+      PAYMENT_IN_PROGRESS: "Проверяем предыдущую оплату. Повторное списание пока недоступно.",
+      PAYMENT_REQUIRED: "Обновите оформление, чтобы оплатить заказ картой.",
+      CARD_NOT_FOUND: "Карта недоступна. Выберите другой способ оплаты.",
+      TOTAL_TOO_SMALL: "Минимальная сумма оплаты картой — 1 ₽.",
+      TOTAL_TOO_LARGE: "Сумма заказа превышает допустимый предел.",
       PRICE_CHANGED: "Цена изменилась. Подтвердите новую сумму перед заказом.",
       BOOKING_UNAVAILABLE: "Это время больше недоступно. Выберите ближайшее свободное время.",
       SLOT_FULL: "Все места заняты. Выберите другое время.",
@@ -448,7 +515,7 @@ export function orderFailure(error: unknown): string {
         "Заказ изменился. Обновите статус перед следующим действием.",
       CANNOT_CANCEL: "Заказ уже готовится или выдан — отменить его нельзя.",
       INSUFFICIENT_FUNDS:
-        "На демобалансе недостаточно средств. Пополните его перед новым заказом.",
+        "Оплата недоступна в текущем режиме.",
       IDEMPOTENCY_CONFLICT:
         "Сохранённый запрос не совпадает с ранее отправленным. Проверьте историю заказов.",
       INSUFFICIENT_STOCK: "Одно из блюд закончилось или осталось меньше порций. Проверьте корзину.",
