@@ -40,7 +40,11 @@ let client: QueryClient,
   original: Map<string, Record<string, unknown>>,
   walletBalance: number,
   walletEnabled: boolean,
-  walletFails: boolean,
+  methodsFail: boolean,
+  direct: boolean,
+  directState: "pending" | "paid",
+  directKey: string | null,
+  cards: { id: string; last4: string; scheme: string | null }[],
   hold: ((value: Response) => void) | undefined;
 const complete = vi.fn();
 function fixture(body: Record<string, unknown>, owner = state.userId) {
@@ -105,7 +109,11 @@ beforeEach(() => {
   mode = "normal";
   walletBalance = 100000;
   walletEnabled = false;
-  walletFails = false;
+  methodsFail = false;
+  direct = false;
+  directState = "pending";
+  directKey = null;
+  cards = [];
   orders = {};
   original = new Map();
   postCalls = [];
@@ -121,8 +129,26 @@ beforeEach(() => {
         token = (
           options.headers as Record<string, string>
         ).Authorization.replace("Bearer ", "");
-      if (path === "/api/v1/orders/wallet")
-        return walletFails ? Response.json({}, { status: 503 }) : Response.json({ user_id: token, balance: walletBalance, currency: "RUB", demo: true, checkout_payment_enabled: walletEnabled });
+      if (path === "/api/v1/orders/checkout/methods")
+        return methodsFail ? Response.json({}, { status: 503 }) : Response.json({ enabled: direct, cards });
+      if (path.startsWith("/api/v1/orders/checkout/methods/") && method === "DELETE") {
+        cards = cards.filter((card) => card.id !== path.split("/").at(-1));
+        return new Response(null, { status: 204 });
+      }
+      const result = () => ({
+        id: slot, state: directState, amount: 14500,
+        expires_at: "2099-11-04T08:05:00Z", confirmation_token: null,
+        order_id: directState === "paid" ? accountB : null,
+      });
+      if (path === "/api/v1/orders/checkout/active" || path.startsWith("/api/v1/orders/checkout/request/"))
+        return Response.json(directKey ? result() : null);
+      if (path === "/api/v1/orders/checkout" && method === "POST") {
+        directKey = (options.headers as Record<string, string>)["Idempotency-Key"];
+        postCalls.push({ key: directKey, body: String(options.body) });
+        orders[accountB] = { ...fixture(JSON.parse(String(options.body)).order, token), id: accountB, payment_status: "PAID" };
+        return Response.json(result(), { status: 201 });
+      }
+      if (path === "/api/v1/orders/checkout/" + slot) return Response.json(result());
       if (path.startsWith("/api/v1/orders/availability?")) {
         const q = new URL(path, "http://localhost").searchParams;
         const date = q.get("date")!, type = q.get("fulfillment_type")!;
@@ -387,7 +413,7 @@ test("known created order remains visible when local journal cleanup fails", asy
 test("demo funds and refund evidence follow server responses, not a local success counter", async () => {
   walletEnabled = true;
   render(<Harness />);
-  await screen.findByRole("region", { name: "Демонстрационный баланс" });
+  expect(screen.queryByRole("region", { name: "Демонстрационный баланс" })).toBeNull();
   await submit();
   await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
   await screen.findAllByText("Оплачено демосредствами");
@@ -398,15 +424,15 @@ test("demo funds and refund evidence follow server responses, not a local succes
   expect(walletBalance).toBe(100000);
   expect(screen.queryByRole("button", { name: "Отменить заказ" })).toBeNull();
 });
-test("wallet outage blocks new checkout and explicit refresh recovers", async () => {
-  walletFails = true;
+test("payment-method outage blocks new checkout and explicit refresh recovers", async () => {
+  methodsFail = true;
   render(<Harness />);
   await selectSlot();
-  await screen.findByText(/Не удалось обновить демобаланс/);
+  await screen.findByText(/Не удалось загрузить способы оплаты/);
   expect((screen.getByRole("button", { name: /Подтвердить · 145/ }) as HTMLButtonElement).disabled).toBe(true);
   expect(postCalls).toHaveLength(0);
-  walletFails = false;
-  await userEvent.click(screen.getByRole("button", { name: "Обновить демобаланс" }));
+  methodsFail = false;
+  await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
   await waitFor(() => expect((screen.getByRole("button", { name: /Подтвердить · 145/ }) as HTMLButtonElement).disabled).toBe(false));
 });
 test("insufficient funds never fabricate payment and refresh never automatically retries checkout", async () => {
@@ -414,23 +440,21 @@ test("insufficient funds never fabricate payment and refresh never automatically
   mode = "insufficient";
   render(<Harness />);
   await submit();
-  await screen.findByText(/На демобалансе недостаточно средств/);
+  await screen.findByText(/Оплата недоступна в текущем режиме/);
   expect(complete).not.toHaveBeenCalled();
   expect(readIntent(sessionStorage)).toBeNull();
-  walletBalance = 200000;
-  await userEvent.click(screen.getByRole("button", { name: "Обновить демобаланс" }));
   expect(postCalls).toHaveLength(1);
   expect(screen.queryByText("Оплачено демосредствами")).toBeNull();
 });
-test("unknown paid ACK keeps the original key even when wallet becomes unavailable", async () => {
+test("unknown paid ACK keeps the original key even when payment-method discovery becomes unavailable", async () => {
   walletEnabled = true;
   mode = "lost";
   render(<Harness />);
   await submit();
   await screen.findByRole("button", { name: "Восстановить исходный заказ" });
-  walletFails = true;
-  await userEvent.click(screen.getByRole("button", { name: "Обновить демобаланс" }));
-  await screen.findByText(/Не удалось обновить демобаланс/);
+  methodsFail = true;
+  await act(async () => { await client.invalidateQueries({ queryKey: ["own-orders", accountA, "payment-methods"] }); });
+  await screen.findByText(/Не удалось загрузить способы оплаты/);
   await userEvent.click(screen.getByRole("button", { name: "Восстановить исходный заказ" }));
   await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
   expect(postCalls).toHaveLength(2);
@@ -473,11 +497,11 @@ test("today's pickup accepts a custom duration up to the available maximum", asy
   expect(within(ticket).getByText("12:17–12:44")).toBeTruthy();
   expect(JSON.parse(postCalls[0].body)).toMatchObject({ duration_minutes: 27 });
 });
-test("takeaway has one pickup time on its ticket and the customer sees the designated demo balance", async () => {
+test("takeaway has one pickup time and the checkout hides customer balances", async () => {
   walletBalance = 200000;
   render(<Harness />);
   await selectSlot();
-  await screen.findByText("2 000 ₽");
+  expect(screen.queryByText("2 000 ₽")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "С собой" }));
   await screen.findByText("С собой · 12:00 МСК");
   expect(screen.queryByRole("combobox")).toBeNull();
@@ -514,4 +538,39 @@ test("order stages illuminate one segment at a time and cancellation stays separ
   await userEvent.click(within(ticket).getByRole("button", { name: "Обновить" }));
   await within(ticket).findByRole("heading", { name: "Заказ отменён" });
   expect(within(ticket).queryByRole("list", { name: "Этапы заказа" })).toBeNull();
+});
+
+test("saved-card checkout shows masked cards and waits for server settlement", async () => {
+  direct = true;
+  cards = [{ id: dish, last4: "9072", scheme: "Mir" }];
+  render(<Harness />);
+  await selectSlot();
+  await userEvent.click(await screen.findByRole("button", { name: "Способ оплаты" }));
+  const sheet = screen.getByRole("dialog", { name: "Способ оплаты" });
+  await userEvent.click(within(sheet).getByRole("button", { name: /Карта •••• 9072 Mir/ }));
+  expect(within(sheet).getByRole("button", { name: /Карта •••• 9072 Mir/ }).getAttribute("aria-pressed")).toBe("true");
+  await waitFor(() => expect(within(sheet).getByRole<HTMLButtonElement>("button", { name: "Оплатить" }).disabled).toBe(false));
+  await userEvent.click(within(sheet).getByRole("button", { name: "Оплатить" }));
+  await screen.findByRole("heading", { name: "Проверяем оплату" });
+  expect(complete).not.toHaveBeenCalled();
+  expect(postCalls).toHaveLength(1);
+  expect(JSON.parse(postCalls[0].body).saved_card_id).toBe(dish);
+  directState = "paid";
+  await act(async () => { await client.invalidateQueries({ queryKey: ["own-orders", accountA, "checkout"] }); });
+  const ticket = await screen.findByRole("article", { name: "Талон заказа" });
+  await within(ticket).findByText("Оплачено картой");
+  expect(complete).toHaveBeenCalledTimes(1);
+});
+
+test("removing the selected card falls back to new card", async () => {
+  direct = true;
+  cards = [{ id: dish, last4: "9072", scheme: null }];
+  render(<Harness />);
+  await userEvent.click(await screen.findByRole("button", { name: "Способ оплаты" }));
+  const sheet = screen.getByRole("dialog", { name: "Способ оплаты" });
+  await userEvent.click(within(sheet).getByRole("button", { name: "Карта •••• 9072" }));
+  await userEvent.click(within(sheet).getByRole("button", { name: "Удалить выбранную карту" }));
+  await userEvent.click(within(sheet).getByRole("button", { name: "Удалить карту" }));
+  await waitFor(() => expect(within(sheet).queryByRole("button", { name: "Карта •••• 9072" })).toBeNull());
+  expect(within(sheet).getByRole("button", { name: "Новая карта" }).getAttribute("aria-pressed")).toBe("true");
 });

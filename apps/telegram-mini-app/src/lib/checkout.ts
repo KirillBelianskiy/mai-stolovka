@@ -18,6 +18,7 @@ export type CheckoutIntent = {
   account_id: string;
   key: string;
   body: OrderBody;
+  saved_card_id?: string | null;
 };
 export type IntentStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 function object(value: unknown): Record<string, unknown> {
@@ -46,7 +47,8 @@ function integer(value: unknown, min: number): number {
 }
 export function validateIntent(value: unknown): CheckoutIntent {
   const row = object(value);
-  keys(row, "account_id,body,key,version");
+  const direct = Object.hasOwn(row, "saved_card_id");
+  keys(row, direct ? "account_id,body,key,saved_card_id,version" : "account_id,body,key,version");
   if (row.version !== 1) throw new Error("Unsupported intent");
   const body = object(row.body);
   let booking: Booking | { slot_id: string };
@@ -87,6 +89,7 @@ export function validateIntent(value: unknown): CheckoutIntent {
     version: 1,
     account_id: uuid(row.account_id),
     key: uuid(row.key),
+    ...(direct ? { saved_card_id: row.saved_card_id === null ? null : uuid(row.saved_card_id) } : {}),
     body: Object.freeze({
       ...booking,
       items: Object.freeze(items) as unknown as OrderBody["items"],

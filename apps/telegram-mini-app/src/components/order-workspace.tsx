@@ -5,12 +5,12 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { ChevronRight, RefreshCw } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import {
   BottomAction, CAMPUS, ScreenHeader, Sheet, moscowDate, moscowDay, moscowTime,
   pickupTime, portionLabel, totalPortions,
 } from "@/components/customer-ui";
-import { WalletTopup } from "@/components/wallet-topup";
+import { NewCardSheet, PaymentFooter, PaymentMethods } from "@/components/card-checkout";
 import { DishPhoto } from "@/components/dish-photo";
 import { useAuth } from "@/components/auth-provider";
 import {
@@ -28,7 +28,14 @@ import {
   loadOrder,
   loadOrders,
   loadAvailability,
-  loadWallet,
+  abandonDirectCheckout,
+  beginDirectCheckout,
+  loadActiveCheckout,
+  loadCheckoutByKey,
+  loadDirectCheckout,
+  loadPaymentMethods,
+  removeSavedCard,
+  type DirectCheckout,
   paymentLabel,
   orderFailure,
   OrderApiError,
@@ -51,10 +58,13 @@ type CheckoutProps = {
 const knownRejections = new Set([
   "BOOKING_UNAVAILABLE",
   "PRICE_CHANGED",
+  "CARD_NOT_FOUND",
+  "PAYMENT_IN_PROGRESS",
   "SLOT_FULL",
   "SLOT_CLOSED",
   "SLOT_NOT_FOUND",
   "TOTAL_TOO_LARGE",
+  "TOTAL_TOO_SMALL",
   "INSUFFICIENT_FUNDS",
   "INSUFFICIENT_STOCK",
   "MENU_ITEM_NOT_FOUND",
@@ -116,15 +126,93 @@ function CheckoutSession({
       mounted.current = false;
     };
   }, []);
-  const wallet = useQuery({
-    queryKey: ["own-orders", accountId, "wallet"],
+  const [selectedCard, setSelectedCard] = useState<string | null | undefined>(undefined);
+  const [showMethods, setShowMethods] = useState(false);
+  const [showWidget, setShowWidget] = useState(false);
+  const [currentCheckout, setCurrentCheckout] = useState<DirectCheckout | null>(null);
+  const handledCheckout = useRef<string | null>(null);
+  const methods = useQuery({
+    queryKey: ["own-orders", accountId, "payment-methods"],
     queryFn: ({ signal }) =>
-      auth.withAccount(accountId, (t) => loadWallet(accountId, t, signal)),
+      auth.withAccount(accountId, (token) => loadPaymentMethods(token, signal)),
+    enabled: active,
     retry: false,
-    staleTime: 0,
-    refetchOnWindowFocus: true,
-    refetchOnReconnect: true,
   });
+  const selectedMethod = selectedCard === undefined
+    ? methods.data?.cards[0]
+    : methods.data?.cards.find((card) => card.id === selectedCard);
+  const direct = methods.data?.enabled === true;
+  const paymentKey = intent?.account_id === accountId && intent.saved_card_id !== undefined
+    ? intent.key : null;
+  const checkout = useQuery({
+    queryKey: ["own-orders", accountId, "checkout", currentCheckout?.id ?? paymentKey ?? "active"],
+    queryFn: ({ signal }) => auth.withAccount(accountId, (token) => currentCheckout
+      ? loadDirectCheckout(token, currentCheckout.id, signal)
+      : paymentKey ? loadCheckoutByKey(token, paymentKey, signal) : loadActiveCheckout(token, signal)),
+    enabled: active && ready && (methods.isSuccess || !!paymentKey || currentCheckout !== null),
+    refetchInterval: (query) => query.state.data ? 3000 : false,
+    retry: false,
+  });
+  const payment = checkout.data ?? currentCheckout;
+  const paymentOpen = payment !== null && payment.id !== handledCheckout.current;
+
+  useEffect(() => {
+    if (!active || !payment || lock.current || handledCheckout.current === payment.id) return;
+    if (!["paid", "canceled", "expired", "refunded", "refund_failed"].includes(payment.state)) return;
+    handledCheckout.current = payment.id;
+    setShowWidget(false);
+    setCurrentCheckout(null);
+    if (intent && paymentKey) {
+      try {
+        removeIntent(sessionStorage, intent.key);
+        setIntent(null);
+        onJournal(false);
+      } catch {
+        setStorageError(true);
+      }
+    }
+    void client.invalidateQueries({ queryKey: ["own-orders", accountId] });
+    void client.invalidateQueries({ queryKey: ["menu-items"] });
+    void client.invalidateQueries({ queryKey: ["menu-item"] });
+    if (payment.order_id && payment.state === "paid") {
+      if (intent && paymentKey) onComplete(intent);
+      onOrder(payment.order_id, true);
+    } else {
+      const statusText: Record<string, string> = {
+        canceled: "Оплата отменена или отклонена. Можно попробовать снова.",
+        expired: "Время брони истекло. Выберите время и повторите оплату.",
+        refunded: "Заказ не создан. Оплата возвращена.",
+        refund_failed: "Возврат требует проверки. Обратитесь в поддержку.",
+      };
+      setFailure(statusText[payment.state] ?? "");
+    }
+  }, [accountId, active, client, intent, onComplete, onJournal, onOrder, payment, paymentKey]);
+
+  function closeWidget() {
+    setShowWidget(false);
+    void checkout.refetch();
+  }
+  async function abandon() {
+    if (!payment || lock.current || auth.busy) return;
+    lock.current = true;
+    setSubmission("recovery");
+    try {
+      setCurrentCheckout(await auth.withAccount(accountId, (token) =>
+        abandonDirectCheckout(token, payment.id)));
+      setShowWidget(false);
+      void checkout.refetch();
+    } catch (error) {
+      setFailure(orderFailure(error));
+    } finally {
+      lock.current = false;
+      setSubmission(null);
+    }
+  }
+  async function removeCard(id: string) {
+    await auth.withAccount(accountId, (token) => removeSavedCard(token, id));
+    if (selectedMethod?.id === id) setSelectedCard(null);
+    await methods.refetch();
+  }
   const now = Date.now();
   const today = moscowDay(now);
   const expiredTime = Boolean(time && Date.parse(today + "T" + time + ":00+03:00") <= now);
@@ -166,7 +254,7 @@ function CheckoutSession({
     availability.isSuccess && !availability.isFetching && moscowDay(selected.start_time) === today &&
     Date.parse(selected.start_time) > Date.now() &&
     !auth.busy;
-  const paymentReady = wallet.isSuccess && !wallet.isFetching;
+  const paymentReady = methods.isSuccess && checkout.isSuccess && !paymentOpen;
   async function send(saved: CheckoutIntent, recovering: boolean) {
     if (lock.current || auth.busy) return;
     lock.current = true;
@@ -181,6 +269,14 @@ function CheckoutSession({
       onJournal(true);
       setStorageError(false);
       attempted = true;
+      if (saved.saved_card_id !== undefined) {
+        const started = await auth.withAccount(accountId, (token) => beginDirectCheckout(saved, token));
+        if (mounted.current) {
+          setCurrentCheckout(started);
+          setShowWidget(saved.saved_card_id === null);
+        }
+        return;
+      }
       const result = await auth.withAccount(accountId, (t) =>
         createOrder(saved, t),
       );
@@ -215,10 +311,15 @@ function CheckoutSession({
         return;
       }
       const rejection =
-        !recovering &&
+        (!recovering || saved.saved_card_id !== undefined) &&
         error instanceof OrderApiError &&
         error.code &&
         knownRejections.has(error.code);
+      if (rejection && error.code === "CARD_NOT_FOUND") {
+        setSelectedCard(null);
+        void methods.refetch();
+      }
+      if (rejection && error.code === "PAYMENT_IN_PROGRESS") void checkout.refetch();
       if (rejection && error.code === "INSUFFICIENT_STOCK") {
         void client.invalidateQueries({ queryKey: ["menu-item"] });
         void client.invalidateQueries({ queryKey: ["menu-items"] });
@@ -244,12 +345,7 @@ function CheckoutSession({
       void availability.refetch();
     } finally {
       lock.current = false;
-      if (mounted.current) {
-        setSubmission(null);
-        void client.invalidateQueries({
-          queryKey: ["own-orders", accountId, "wallet"],
-        });
-      }
+      if (mounted.current) setSubmission(null);
     }
   }
   function start(amount: number) {
@@ -266,10 +362,12 @@ function CheckoutSession({
         setIntent(existing);
         return;
       }
-      void send(createIntent(accountId, cart, {
+      const next = createIntent(accountId, cart, {
         fulfillment_type: mode, start_time: selected.start_time,
         duration_minutes: duration,
-      }, amount), false);
+      }, amount);
+      setShowMethods(false);
+      void send(direct ? { ...next, saved_card_id: selectedMethod?.id ?? null } : next, false);
     } catch {
       setStorageError(true);
       setFailure(
@@ -303,9 +401,8 @@ function CheckoutSession({
 
   const showIntent = intent && submission !== "new";
   const recoveringIntent = showIntent && intent.account_id === accountId;
-  const readiness = wallet.data?.checkout_payment_enabled && total !== null
-    ? Math.max(0, (priceApplicable ? price.total : total) - wallet.data.balance)
-    : 0;
+  const displayedTotal = priceApplicable ? price.total : total;
+  const startPayment = () => { if (displayedTotal !== null) start(displayedTotal); };
   const recovery = priceApplicable;
   const heading = recovery || showIntent || storageError ? "Оформление" : "Как получите заказ?";
   const summaryArt = (
@@ -333,6 +430,25 @@ function CheckoutSession({
               Очистить данные с предупреждением
             </button>
           </div>
+        ) : paymentOpen ? (
+          <section className="checkout-warning" role="status">
+            <h2>{payment.state === "refund_pending" ? "Возвращаем оплату" : "Проверяем оплату"}</h2>
+            <p>{money(payment.amount)}</p>
+            {payment.state === "review" && <p>Проверяем результат списания. Если статус не изменится, обратитесь в поддержку.</p>}
+            {payment.state === "abandoned" && <p>Бронь снята. Если списание уже прошло, оформим возврат.</p>}
+            {payment.state === "pending" && <p>Бронь до {moscowTime(payment.expires_at)} МСК.</p>}
+            {payment.confirmation_token && (
+              <button className="primary-button" disabled={busy} onClick={() => setShowWidget(true)}>
+                Продолжить оплату
+              </button>
+            )}
+            {payment.state === "pending" && (
+              <button className="text-button" disabled={busy} onClick={() => void abandon()}>
+                Отменить оформление
+              </button>
+            )}
+            {checkout.isError && <p>Не удалось обновить статус. Проверим ещё раз.</p>}
+          </section>
         ) : showIntent ? (
           <div className="checkout-warning" role="status">
             <h2>{recoveringIntent ? "Есть незавершённый запрос" : "Есть запрос другого аккаунта"}</h2>
@@ -433,29 +549,15 @@ function CheckoutSession({
             )}
           </>
         )}
-        <section className="demo-wallet" aria-label="Демонстрационный баланс">
-          <div className="demo-wallet-summary">
-            <h2>Карта МАИ.Еда</h2>
-            <button type="button" className="text-button demo-wallet-refresh"
-              disabled={wallet.isFetching || busy || auth.busy}
-              aria-label="Обновить демобаланс" onClick={() => void wallet.refetch()}>
-              <RefreshCw size={17} aria-hidden="true" />
-            </button>
-          </div>
-          {wallet.isPending && <p role="status">Проверяем баланс…</p>}
-          {wallet.isError && <p role="alert">Не удалось обновить демобаланс. Попробуйте ещё раз.</p>}
-          {wallet.data && <div className="demo-wallet-balance">
-            <div>
-              <p className="demo-wallet-label">Доступно</p>
-              <strong className="demo-wallet-amount">{money(wallet.data.balance)}</strong>
-            </div>
-            {readiness > 0 && <p className="demo-wallet-shortfall">Не хватает {money(readiness)}</p>}
-          </div>}
-          {wallet.data?.paymaster_test_enabled && (
-            <WalletTopup accountId={accountId} active={active} disabled={busy || auth.busy} />
-          )}
-        </section>
-        {failure && !recovery && (
+        {methods.isError && (
+          <p role="alert">Не удалось загрузить способы оплаты. <button className="text-button"
+            onClick={() => void methods.refetch()}>Повторить</button></p>
+        )}
+        {checkout.isError && !paymentOpen && (
+          <p role="alert">Не удалось проверить оплату. <button className="text-button"
+            onClick={() => void checkout.refetch()}>Повторить</button></p>
+        )}
+        {failure && (
           <p role="alert" className="order-feedback">
             {failure}
             {recoveringIntent && " Проверьте исходный запрос перед новым заказом."}
@@ -463,12 +565,16 @@ function CheckoutSession({
         )}
         {ticket && <OrderTicket accountId={accountId} id={ticket} accepted onMenu={onMenu} />}
       </div>
-      {!ticket && (
+      {!ticket && !paymentOpen && (
         <BottomAction>
           {recoveringIntent && !storageError ? (
             <button className="primary-button" disabled={busy || auth.busy} onClick={() => void send(intent, true)}>
-              {busy ? "Проверяем результат…" : "Восстановить исходный заказ"}
+              {busy ? "Проверяем результат…" : paymentKey ? "Проверить или продолжить оплату" : "Восстановить исходный заказ"}
             </button>
+          ) : ready && !storageError && !showIntent && direct ? (
+            <PaymentFooter card={selectedMethod} total={displayedTotal}
+              disabled={!valid || !paymentReady} busy={busy}
+              onSelect={() => setShowMethods(true)} onPay={startPayment} />
           ) : ready && !storageError && !showIntent ? (
             <button className="primary-button" disabled={!valid || !paymentReady || busy}
               onClick={() => {
@@ -480,6 +586,15 @@ function CheckoutSession({
             </button>
           ) : null}
         </BottomAction>
+      )}
+      {active && showMethods && methods.data?.enabled && !paymentOpen && (
+        <PaymentMethods cards={methods.data.cards} selected={selectedMethod?.id ?? null}
+          disabled={!valid || !paymentReady || busy}
+          onSelect={setSelectedCard} onDismiss={() => setShowMethods(false)}
+          onRemove={removeCard} onPay={startPayment} />
+      )}
+      {active && showWidget && payment?.confirmation_token && (
+        <NewCardSheet token={payment.confirmation_token} onDismiss={closeWidget} />
       )}
       {active && clearWarning && (
         <Sheet title="Предупреждение об очистке запроса" alert onDismiss={() => setClearWarning(false)}>

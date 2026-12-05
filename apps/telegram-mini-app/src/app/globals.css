@@ -782,3 +782,51 @@ strong { font-weight: 700; }
 @media (max-width: 340px) {
   .wallet-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.card-payment-footer { display: grid; gap: 12px; }
+.card-payment-total {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.card-payment-total > div { display: grid; text-align: end; gap: 2px; }
+.card-payment-total > div > span { color: var(--muted); font-size: .875rem; }
+.card-payment-total strong { font-size: 1.5rem; white-space: nowrap; }
+.card-payment-picker, .card-method-row {
+  border-radius: 20px;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+.card-payment-picker, .card-method-choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 12px;
+  text-align: start;
+}
+.card-payment-picker small, .card-method-choice small {
+  display: block;
+  font-size: .75rem;
+  color: var(--muted);
+}
+.card-payment-picker svg, .card-method-choice svg { flex: none; }
+.card-payment-sheet header { position: relative; justify-content: center; padding-inline: 46px; }
+.card-payment-sheet header h2 { text-align: center; }
+.card-payment-sheet header .round-button { position: absolute; inset-inline-end: 0; }
+.card-payment-sheet { padding-bottom: max(24px, calc(var(--safe-bottom) + 12px)); }
+.card-method-row { display: flex; align-items: center; padding-inline-end: 4px; }
+.card-method-choice {
+  width: 100%;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  border-radius: inherit;
+}
+.card-method-choice > span { flex: 1; }
+.card-method-row .round-button { flex: none; }
+.card-method-check { color: #4586ee; }
+.card-remove-confirm { display: grid; gap: 4px; }
+.card-payment-sheet #yookassa-checkout-form { width: 100%; }
