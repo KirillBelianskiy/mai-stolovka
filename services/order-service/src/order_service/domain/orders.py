@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 
@@ -30,3 +31,14 @@ class OrderError(Exception):
         self.status = status
         self.detail = {"code": code, "message": message, **extra}
         super().__init__(message)
+
+
+OrderPaymentStatus = Literal[
+    "NOT_REQUIRED",
+    "DEMO_PAID",
+    "DEMO_REFUNDED",
+    "PAID",
+    "REFUND_PENDING",
+    "REFUNDED",
+    "REFUND_FAILED",
+]

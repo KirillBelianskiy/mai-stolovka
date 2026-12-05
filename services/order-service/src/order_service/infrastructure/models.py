@@ -21,7 +21,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from order_service.domain.orders import OrderStatus
+from order_service.domain.orders import OrderPaymentStatus, OrderStatus
 from order_service.infrastructure.database import Base
 
 ORDER_NUMBER_SEQUENCE = Sequence("order_number_seq", metadata=Base.metadata)
@@ -72,7 +72,8 @@ class Order(Base):
         CheckConstraint("total_amount >= 0", name="nonnegative_total"),
         CheckConstraint("version > 0", name="positive_order_version"),
         CheckConstraint(
-            "payment_status IN ('NOT_REQUIRED','DEMO_PAID','DEMO_REFUNDED')",
+            "payment_status IN ('NOT_REQUIRED','DEMO_PAID','DEMO_REFUNDED',"
+            "'PAID','REFUND_PENDING','REFUNDED','REFUND_FAILED')",
             name="order_payment_status",
         ),
         CheckConstraint(
@@ -101,7 +102,7 @@ class Order(Base):
         Enum(OrderStatus, native_enum=False, create_constraint=True, name="order_status")
     )
     total_amount: Mapped[int]
-    payment_status: Mapped[Literal["NOT_REQUIRED", "DEMO_PAID", "DEMO_REFUNDED"]] = mapped_column(
+    payment_status: Mapped[OrderPaymentStatus] = mapped_column(
         String(16), default="NOT_REQUIRED", server_default="NOT_REQUIRED"
     )
     version: Mapped[int] = mapped_column(default=1, server_default=text("1"))

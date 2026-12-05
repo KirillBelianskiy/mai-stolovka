@@ -91,6 +91,7 @@ services:
       - "443:443"
     environment:
       PROD_KITCHEN_CIDRS: ${PROD_KITCHEN_CIDRS:?Set approved Kitchen source CIDRs}
+      PROD_YOOKASSA_WEBHOOK_ENABLED: ${PROD_YOOKASSA_WEBHOOK_ENABLED:-false}
       PROD_WEBHOOK_ENABLED: ${PROD_WEBHOOK_ENABLED:-false}
     volumes:
       - ./infra/production/Caddyfile:/etc/caddy/Caddyfile:ro

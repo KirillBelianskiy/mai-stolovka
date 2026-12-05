@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, computed_field, model_validator
 
-from order_service.domain.orders import OrderStatus
+from order_service.domain.orders import OrderPaymentStatus, OrderStatus
 
 MAX_INTEGER = 2**31 - 1
 
@@ -108,7 +108,7 @@ class OrderRead(BaseModel):
     slot_end_time: datetime
     status: OrderStatus
     total_amount: int
-    payment_status: Literal["NOT_REQUIRED", "DEMO_PAID", "DEMO_REFUNDED"] = "NOT_REQUIRED"
+    payment_status: OrderPaymentStatus = "NOT_REQUIRED"
     version: int
     created_at: datetime
     updated_at: datetime

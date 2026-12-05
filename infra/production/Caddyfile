@@ -46,7 +46,7 @@ maistolovka.me {
 				header_up -Authorization
 			}
 		}
-		@client expression `({method} in ['GET', 'PATCH'] && {path} == '/api/v1/users/me') || ({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})?$|slots$|availability$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/invoice)?$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)'))`
+		@client expression `({method} in ['GET', 'PATCH'] && {path} == '/api/v1/users/me') || ({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})?$|slots$|availability$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/invoice)?$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)')) || ({method} == 'GET' && path_regexp('^/api/v1/orders/checkout/(methods|active|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|request/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$')) || ({method} == 'POST' && {path} == '/api/v1/orders/checkout') || ({method} == 'DELETE' && path_regexp('^/api/v1/orders/checkout/(methods/)?[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'))`
 		handle @client {
 			route {
 				header Cache-Control no-store
@@ -63,6 +63,17 @@ maistolovka.me {
 						header_up X-MAI-Public-API 1
 					}
 				}
+			}
+		}
+		@yookassa_hook {
+			expression `'{$PROD_YOOKASSA_WEBHOOK_ENABLED:false}' == 'true' && {method} == 'POST' && {http.request.orig_uri} == '/api/v1/orders/internal/v1/yookassa/webhook'`
+			remote_ip 185.71.76.0/27 185.71.77.0/27 77.75.153.0/25 77.75.156.11 77.75.156.35 77.75.154.128/25 2a02:5180::/32
+		}
+		handle @yookassa_hook {
+			uri strip_prefix /api/v1/orders
+			reverse_proxy order-service:8000 {
+				header_up -Authorization
+				header_up -Cookie
 			}
 		}
 		@webhook expression `'{$PROD_WEBHOOK_ENABLED:false}' == 'true' && {method} == 'POST' && {http.request.orig_uri} == '/api/v1/users/internal/v1/telegram/webhook'`

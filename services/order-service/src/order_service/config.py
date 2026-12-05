@@ -9,6 +9,18 @@ class Settings(BaseSettings):
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
     kafka_bootstrap_servers: str = "localhost:9092"
     demo_payments_enabled: bool = False
+    yookassa_test_enabled: bool = False
+    yookassa_test_shop_id: str | None = Field(default=None, pattern=r"^[0-9]*$", max_length=32)
+    yookassa_test_secret: SecretStr | None = None
+
+    @property
+    def yookassa_ready(self) -> bool:
+        return bool(
+            self.yookassa_test_shop_id
+            and self.yookassa_test_secret
+            and self.yookassa_test_secret.get_secret_value().startswith("test_")
+        )
+
     paymaster_test_enabled: bool = False
     paymaster_service_secret: SecretStr | None = None
     payment_user_base_url: str = "http://user-service:8000"
@@ -16,7 +28,8 @@ class Settings(BaseSettings):
     @property
     def paymaster_available(self) -> bool:
         return (
-            self.paymaster_test_enabled
+            not self.yookassa_test_enabled
+            and self.paymaster_test_enabled
             and self.demo_payments_enabled
             and self.paymaster_service_secret is not None
             and len(self.paymaster_service_secret.get_secret_value()) >= 64

@@ -17,6 +17,7 @@ from order_service.application.templates import lock_booking_schedule
 from order_service.application.wallet import debit_wallet, lock_wallet, refund_wallet
 from order_service.config import Settings
 from order_service.domain.orders import TRANSITIONS, DishSnapshot, OrderError, OrderStatus
+from order_service.infrastructure.checkout_models import CheckoutIntent
 from order_service.infrastructure.database import Database
 from order_service.infrastructure.models import (
     ORDER_NUMBER_SEQUENCE,
@@ -130,6 +131,43 @@ def outbox(order: Order, event_type: str, previous: OrderStatus | None = None) -
     )
 
 
+async def reserve_booking(
+    db: AsyncSession, body: OrderCreate
+) -> tuple[TimeSlot | None, datetime | None, datetime | None]:
+    slot = None
+    booking_start = booking_end = None
+    if body.slot_id is not None:
+        await lock_booking_schedule(db, shared=True)
+        if await db.scalar(select(WeeklyTemplate.id).limit(1)):
+            raise OrderError(409, "BOOKING_UNAVAILABLE", "Choose a new booking time")
+        slot = await db.scalar(
+            select(TimeSlot).where(TimeSlot.id == body.slot_id).with_for_update()
+        )
+        if slot is None:
+            raise OrderError(404, "SLOT_NOT_FOUND", "Time slot not found")
+        if slot.start_time <= datetime.now(UTC):
+            raise OrderError(409, "SLOT_CLOSED", "Booking closes when the slot starts")
+        if slot.current_orders >= slot.capacity:
+            raise OrderError(409, "SLOT_FULL", "Time slot has no remaining capacity")
+        slot.current_orders += 1
+    else:
+        assert body.start_time is not None and body.fulfillment_type is not None
+        local = body.start_time.astimezone(MOSCOW)
+        await lock_business_day(db, local.date())
+        choices = await availability(
+            db, local.date(), body.fulfillment_type, local.time(), body.duration_minutes
+        )
+        if choices.selection is None:
+            raise OrderError(
+                409,
+                "BOOKING_UNAVAILABLE",
+                "Время или длительность больше недоступны.",
+                alternatives=[option.model_dump(mode="json") for option in choices.alternatives],
+            )
+        booking_start, booking_end = choices.selection.start_time, choices.selection.end_time
+    return slot, booking_start, booking_end
+
+
 async def create_order(
     database: Database,
     menu: MenuReader,
@@ -143,6 +181,8 @@ async def create_order(
     if previous is not None:
         return previous, True
     # No database session or transaction is held across the Menu request.
+    if settings.yookassa_test_enabled:
+        raise OrderError(409, "PAYMENT_REQUIRED", "Use direct order checkout")
     snapshot_started = time.monotonic()
     try:
         snapshots = await menu.snapshot([line.menu_item_id for line in body.items])
@@ -187,39 +227,7 @@ async def create_order(
         )
         if settings.demo_payments_enabled:
             await lock_wallet(db, user_id)
-        slot = None
-        booking_start = booking_end = None
-        if body.slot_id is not None:
-            await lock_booking_schedule(db, shared=True)
-            if await db.scalar(select(WeeklyTemplate.id).limit(1)):
-                raise OrderError(409, "BOOKING_UNAVAILABLE", "Choose a new booking time")
-            slot = await db.scalar(
-                select(TimeSlot).where(TimeSlot.id == body.slot_id).with_for_update()
-            )
-            if slot is None:
-                raise OrderError(404, "SLOT_NOT_FOUND", "Time slot not found")
-            if slot.start_time <= datetime.now(UTC):
-                raise OrderError(409, "SLOT_CLOSED", "Booking closes when the slot starts")
-            if slot.current_orders >= slot.capacity:
-                raise OrderError(409, "SLOT_FULL", "Time slot has no remaining capacity")
-            slot.current_orders += 1
-        else:
-            assert body.start_time is not None and body.fulfillment_type is not None
-            local = body.start_time.astimezone(MOSCOW)
-            await lock_business_day(db, local.date())
-            choices = await availability(
-                db, local.date(), body.fulfillment_type, local.time(), body.duration_minutes
-            )
-            if choices.selection is None:
-                raise OrderError(
-                    409,
-                    "BOOKING_UNAVAILABLE",
-                    "Время или длительность больше недоступны.",
-                    alternatives=[
-                        option.model_dump(mode="json") for option in choices.alternatives
-                    ],
-                )
-            booking_start, booking_end = choices.selection.start_time, choices.selection.end_time
+        slot, booking_start, booking_end = await reserve_booking(db, body)
         if time.monotonic() - snapshot_started > settings.snapshot_max_age_seconds:
             raise OrderError(
                 503, "SNAPSHOT_EXPIRED", "Menu snapshot expired while waiting; retry safely"
@@ -342,6 +350,16 @@ async def cancel_order(
         if order.payment_status == "DEMO_PAID":
             await refund_wallet(db, order.user_id, order.id, order.total_amount)
             order.payment_status = "DEMO_REFUNDED"
+        elif order.payment_status == "PAID":
+            intent = await db.scalar(
+                select(CheckoutIntent).filter_by(order_id=order.id).with_for_update()
+            )
+            if intent is None or intent.provider_payment is None:
+                raise OrderError(503, "PAYMENT_NOT_FOUND", "Could not locate the original payment")
+            intent.refund_key = uuid4()
+            intent.poll_after = datetime.now(UTC)
+            intent.state = "refund_pending"
+            order.payment_status = "REFUND_PENDING"
         if order.slot_id is not None:
             slot = await db.scalar(
                 select(TimeSlot)
