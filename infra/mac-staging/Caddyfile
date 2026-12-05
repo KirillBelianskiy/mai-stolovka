@@ -100,13 +100,23 @@ import routes.caddy
 			}
 		}
 
-		@orders expression `({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})?$|availability$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/invoice)?$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)'))`
+		@orders expression `({method} == 'GET' && path_regexp('^/api/v1/orders/($|wallet$|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})?$|availability$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$)')) || ({method} == 'POST' && path_regexp('^/api/v1/orders/($|wallet/topups(/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/invoice)?$|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/cancel$)')) || ({method} == 'GET' && path_regexp('^/api/v1/orders/checkout/(methods|active|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|request/[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})$')) || ({method} == 'POST' && {path} == '/api/v1/orders/checkout') || ({method} == 'DELETE' && path_regexp('^/api/v1/orders/checkout/(methods/)?[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$'))`
 		handle @orders {
 			import customer_guard
 			uri strip_prefix /api/v1/orders
 			reverse_proxy order-service:8000 {
 				import clean_upstream
 				header_up X-MAI-Public-API 1
+			}
+		}
+
+		@yookassa_hook expression `'{$STAGING_YOOKASSA_WEBHOOK_ENABLED:false}' == 'true' && {method} == 'POST' && {http.request.orig_uri} == '/api/v1/orders/internal/v1/yookassa/webhook'`
+		handle @yookassa_hook {
+			uri strip_prefix /api/v1/orders
+			reverse_proxy order-service:8000 {
+				import clean_upstream
+				header_up -Authorization
+				header_up -Cookie
 			}
 		}
 

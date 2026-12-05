@@ -10,6 +10,7 @@ import socket
 import ssl
 import struct
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -53,6 +54,7 @@ class Stack(acceptance.Stack):
         with env_file.open("a") as stream:
             stream.write("PROD_KITCHEN_CIDRS=172.16.0.0/12 192.168.0.0/16 127.0.0.1/32\n")
             stream.write("PROD_WEBHOOK_ENABLED=true\n")
+            stream.write("PROD_YOOKASSA_WEBHOOK_ENABLED=true\n")
             stream.write("PAYMASTER_TEST_ENABLED=true\n")
             stream.write(f"PAYMASTER_SERVICE_SECRET={self.payment_key}\n")
             stream.write("TELEGRAM_PAYMENT_PROVIDER_TOKEN=10000:TEST:synthetic\n")
@@ -110,6 +112,22 @@ class Stack(acceptance.Stack):
       - {ROOT / "tests/e2e/paymaster_fixture.py"}:/release-test/paymaster_fixture.py:ro
     environment:
       APP_SESSION_COOKIE_ALLOWED_ORIGINS: {self.customer}
+  order-service:
+    command:
+      - /app/.venv/bin/uvicorn
+      - yookassa_fixture:create_fixture_app
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --no-proxy-headers
+      - --root-path
+      - /api/v1/orders
+      - --app-dir
+      - /release-test
+    volumes:
+      - {ROOT / "tests/e2e/yookassa_fixture.py"}:/release-test/yookassa_fixture.py:ro
   websocket-service:
     environment:
       APP_ALLOWED_ORIGINS: {self.staff}
@@ -928,6 +946,93 @@ asyncio.run(main())
         )
         return {"topups": len(history), "credit_minor_units": current["balance"] - old["balance"]}
 
+    def yookassa_test_checkout(self):
+        stack = self.stack
+        orders = "/api/v1/orders"
+        checkout = orders + "/checkout"
+        methods = checkout + "/methods"
+        stack.request("GET", methods, 401)
+        stack.request(
+            "POST",
+            orders + "/internal/v1/yookassa/webhook",
+            404,
+            body={"event": "payment.succeeded", "object": {"id": str(uuid4())}},
+            headers={"X-Forwarded-For": "185.71.76.1"},
+        )
+        with (stack.directory / "synthetic.env").open("a") as stream:
+            stream.write(
+                "YOOKASSA_TEST_ENABLED=true\n"
+                "YOOKASSA_TEST_SHOP_ID=100500\n"
+                "YOOKASSA_TEST_SECRET=test_synthetic_release\n"
+            )
+        stack.run(
+            "up", "-d", "--no-deps", "--force-recreate", "--wait", "order-service", timeout=90
+        )
+        # Caddy can keep a connection to a recreated backend briefly.
+        stack.recreate_edge()
+        available, _ = self.http("GET", methods, 200, "CLIENT_B")
+        acceptance.require(available == {"enabled": True, "cards": []}, "initial bank card list")
+        start = datetime.now(UTC) + timedelta(hours=4)
+        slot, _ = self.http(
+            "POST",
+            orders + "/slots",
+            201,
+            "ADMIN",
+            {
+                "start_time": start.isoformat(),
+                "end_time": (start + timedelta(minutes=20)).isoformat(),
+                "capacity": 1,
+            },
+            staff=True,
+        )
+        body = {**self.cart, "slot_id": slot["id"], "expected_total_amount": acceptance.NEW_PRICE}
+        rejected, _ = self.http("POST", orders + "/", 409, "CLIENT_B", body, str(uuid4()))
+        acceptance.require(
+            rejected["detail"]["code"] == "PAYMENT_REQUIRED", "legacy checkout bypass"
+        )
+        baseline, _ = self.http("GET", orders + "/", 200, "COOK", staff=True)
+        request_key = str(uuid4())
+        payload = {"order": body, "saved_card_id": None}
+        pending, _ = self.http("POST", checkout, 201, "CLIENT_B", payload, request_key)
+        resumed, _ = self.http("POST", checkout, 201, "CLIENT_B", payload, request_key)
+        acceptance.require(
+            pending == resumed and pending["state"] == "pending" and pending["confirmation_token"],
+            "checkout replay or confirmation missing",
+        )
+        state_path = checkout + "/" + pending["id"]
+        self.http("GET", state_path, 404, "CLIENT_A")
+        during, _ = self.http("GET", orders + "/", 200, "COOK", staff=True)
+        acceptance.require(during["total"] == baseline["total"], "unpaid order appeared in Kitchen")
+        deadline = time.monotonic() + 40
+        while True:
+            result, _ = self.http("GET", state_path, 200, "CLIENT_B")
+            if result["state"] == "paid":
+                break
+            acceptance.require(time.monotonic() < deadline, "YooKassa TEST payment did not settle")
+            time.sleep(1)
+        order_path = orders + "/" + result["order_id"]
+        paid, _ = self.http("GET", order_path, 200, "COOK", staff=True)
+        cards, _ = self.http("GET", methods, 200, "CLIENT_B")
+        acceptance.require(
+            paid["payment_status"] == "PAID"
+            and len(cards["cards"]) == 1
+            and cards["cards"][0]["last4"] == "7812",
+            "paid order or verified card metadata missing",
+        )
+        card_path = methods + "/" + cards["cards"][0]["id"]
+        self.http("DELETE", card_path, 204, "CLIENT_B")
+        after_removal, _ = self.http("GET", methods, 200, "CLIENT_B")
+        acceptance.require(after_removal["cards"] == [], "removed card remained visible")
+        self.http("POST", order_path + "/cancel", 200, "CLIENT_B", {"expected_version": 1})
+        deadline = time.monotonic() + 40
+        while True:
+            refunded, _ = self.http("GET", order_path, 200, "CLIENT_B")
+            if refunded["payment_status"] == "REFUNDED":
+                break
+            acceptance.require(time.monotonic() < deadline, "YooKassa TEST refund did not settle")
+            time.sleep(1)
+        return {"settled_order": True, "removed_saved_card": True, "refund_confirmed": True}
+
     def logs(self):
         probe = "release-log-probe"
         marker = "release-sensitive-" + secrets.token_hex(12)
@@ -997,6 +1102,7 @@ def main():
             ("one fake READY delivery", journey.delivery),
             ("upgrade on same volumes", journey.upgrade),
             ("PayMaster TEST via fake Bot API", journey.paymaster_test_topup),
+            ("YooKassa TEST via fake provider API", journey.yookassa_test_checkout),
             ("credential-free request logs", journey.logs),
         ]
         try:
