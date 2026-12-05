@@ -72,7 +72,7 @@ async def update_slot(
             )
         has_orders = await db.scalar(select(Order.id).where(Order.slot_id == slot_id).limit(1))
         changed_times = slot.start_time != body.start_time or slot.end_time != body.end_time
-        if has_orders and changed_times:
+        if (has_orders or slot.current_orders) and changed_times:
             raise OrderError(
                 409, "SLOT_HAS_ORDERS", "Times cannot change after an order references this slot"
             )
@@ -95,7 +95,9 @@ async def delete_slot(slot_id: UUID, admin: Admin, db: Session, request: Request
         slot = await db.scalar(select(TimeSlot).where(TimeSlot.id == slot_id).with_for_update())
         if slot is None:
             raise OrderError(404, "SLOT_NOT_FOUND", "Time slot not found")
-        if await db.scalar(select(Order.id).where(Order.slot_id == slot_id).limit(1)):
+        if slot.current_orders or await db.scalar(
+            select(Order.id).where(Order.slot_id == slot_id).limit(1)
+        ):
             raise OrderError(
                 409, "SLOT_HAS_ORDERS", "A slot referenced by order history cannot be deleted"
             )

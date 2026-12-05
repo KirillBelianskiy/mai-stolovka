@@ -1,5 +1,6 @@
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 import httpx
 from asyncpg.exceptions import PostgresError  # type: ignore[import-untyped]
@@ -7,6 +8,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from order_service.api.checkout import hooks as checkout_hooks
+from order_service.api.checkout import router as checkout_router
 from order_service.api.health import router
 from order_service.api.inventory import router as inventory_router
 from order_service.api.occupancy import router as occupancy_router
@@ -16,11 +19,13 @@ from order_service.api.templates import router as templates_router
 from order_service.api.topups import internal as payment_internal_router
 from order_service.api.topups import router as topups_router
 from order_service.api.wallet import router as wallet_router
+from order_service.application.checkout_worker import checkout_worker
 from order_service.config import Settings
 from order_service.domain.orders import OrderError
 from order_service.infrastructure.database import Database
 from order_service.infrastructure.menu import MenuClient
 from order_service.infrastructure.tokens import TokenVerifier
+from order_service.infrastructure.yookassa import API_ORIGIN, YooKassa
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -41,7 +46,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 base_url=settings.payment_user_base_url, timeout=8, trust_env=False
             ) as payments:
                 app.state.payments_http = payments
-                yield
+                app.state.yookassa = None
+                if settings.yookassa_ready and database is not None:
+                    assert settings.yookassa_test_shop_id and settings.yookassa_test_secret
+                    async with httpx.AsyncClient(
+                        base_url=API_ORIGIN,
+                        auth=(
+                            settings.yookassa_test_shop_id,
+                            settings.yookassa_test_secret.get_secret_value(),
+                        ),
+                        timeout=5,
+                        trust_env=False,
+                    ) as yookassa_http:
+                        provider = YooKassa(yookassa_http)
+                        app.state.yookassa = provider
+                        worker = asyncio.create_task(checkout_worker(database, settings, provider))
+                        try:
+                            yield
+                        finally:
+                            worker.cancel()
+                            with suppress(asyncio.CancelledError):
+                                await worker
+                else:
+                    yield
         finally:
             await menu.close()
             if database is not None:
@@ -77,5 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(topups_router)
     app.include_router(payment_internal_router)
     app.include_router(inventory_router)
+    app.include_router(checkout_router)
+    app.include_router(checkout_hooks)
     app.include_router(business_router)
     return app

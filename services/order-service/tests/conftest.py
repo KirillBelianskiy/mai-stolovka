@@ -79,8 +79,8 @@ def integration_settings(auth_keys: tuple[bytes, bytes]) -> Settings:
         connection = await asyncpg.connect(url.replace("postgresql+asyncpg://", "postgresql://"))
         try:
             await connection.execute(
-                "TRUNCATE weekly_templates, dish_stock, demo_ledger, "
-                "demo_credit_requests, wallet_topups, demo_wallets, "
+                "TRUNCATE yookassa_checkouts, yookassa_saved_cards, weekly_templates, "
+                "dish_stock, demo_ledger, demo_credit_requests, wallet_topups, demo_wallets, "
                 "outbox_events, idempotency_records, order_items, "
                 "orders, time_slots CASCADE"
             )

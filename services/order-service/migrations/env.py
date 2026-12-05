@@ -6,7 +6,7 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from order_service.config import Settings
-from order_service.infrastructure import models  # noqa: F401
+from order_service.infrastructure import checkout_models, models  # noqa: F401
 from order_service.infrastructure.database import Base
 
 settings = Settings()

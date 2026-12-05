@@ -6,12 +6,13 @@ from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Result, select, text, union_all
+from sqlalchemy import Result, or_, select, text, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from order_service.application.schemas import AvailabilityRead, BookingOption, FulfillmentType
 from order_service.application.templates import lock_booking_schedule
 from order_service.domain.orders import OrderStatus
+from order_service.infrastructure.checkout_models import CheckoutIntent
 from order_service.infrastructure.models import Order, TimeSlot, WeeklyTemplate
 
 MOSCOW = ZoneInfo("Europe/Moscow")
@@ -50,8 +51,16 @@ async def reservation_intervals(db: AsyncSession, day: date) -> list[tuple[datet
             TimeSlot.end_time > midnight,
         )
     )
+    holds = select(CheckoutIntent.booking_start, CheckoutIntent.booking_end).where(
+        or_(CheckoutIntent.fulfillment_type == "DINE_IN", CheckoutIntent.slot_id.is_not(None)),
+        CheckoutIntent.released_at.is_(None),
+        CheckoutIntent.order_id.is_(None),
+        CheckoutIntent.expires_at > datetime.now(UTC),
+        CheckoutIntent.booking_start < tomorrow,
+        CheckoutIntent.booking_end > midnight,
+    )
     rows: Result[tuple[datetime | None, datetime | None]] = await db.execute(
-        union_all(flexible, legacy)
+        union_all(flexible, legacy, holds)
     )
     return [(start, end) for start, end in rows if start is not None and end is not None]
 
