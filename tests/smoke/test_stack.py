@@ -215,6 +215,8 @@ class StackSmokeTests(unittest.TestCase):
                 "demo_credit_requests",
                 "demo_ledger",
                 "wallet_topups",
+                "yookassa_checkouts",
+                "yookassa_saved_cards",
             },
         }
         for prefix, _ in DATABASES:
