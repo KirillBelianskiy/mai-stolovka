@@ -243,7 +243,8 @@ async function submit() {
   );
 }
 
-test("checkout lists the name, quantity, and unit price of each dish", async () => {
+test("checkout lists each dish and shows the order total once in the payment footer", async () => {
+  direct = true;
   const category_id = "20000000-0000-4000-8000-000000000001";
   render(<Harness menu={[
     { id: dish, category_id, name: "Суп", price: 14500, description: null, is_available: true, image_url: null },
@@ -253,7 +254,8 @@ test("checkout lists the name, quantity, and unit price of each dish", async () 
   const compote = screen.getByRole("heading", { name: "Компот" }).closest("li")!;
   expect(within(soup).getByText("1 порция × 145 ₽")).toBeTruthy();
   expect(within(compote).getByText("2 порции × 45 ₽")).toBeTruthy();
-  expect(screen.getByText("235 ₽")).toBeTruthy();
+  await screen.findByRole("button", { name: "Способ оплаты" });
+  expect(screen.getByText("235 ₽").closest(".card-payment-footer")).toBeTruthy();
 });
 
 test("unknown ACK survives remount and resolves the original intent with current REST state", async () => {

@@ -544,7 +544,6 @@ function CheckoutSession({
                     </li>;
                   })}
                 </ul>
-                <div><span>Итого · {portionLabel(totalPortions(cart))}</span><strong>{total === null ? "—" : money(total)}</strong></div>
               </section>
             )}
           </>

@@ -206,8 +206,8 @@ export function MenuFeed({ active, openDish, openProfile, cart, canAdd, add, fee
     if (next) switchCategory(next.id);
   }
 
-  const dishGrid = (id: string, list: MenuItem[], featured = false) => (
-    <div className={featured ? "dish-grid featured-grid" : "dish-grid"}>
+  const dishGrid = (id: string, list: MenuItem[]) => (
+    <div className="dish-grid">
       {list.map((item) => {
         const count = cart.find((line) => line.id === item.id)?.quantity ?? 0;
         const key = id + "/" + item.id;
@@ -283,7 +283,7 @@ export function MenuFeed({ active, openDish, openProfile, cart, canAdd, add, fee
             </div>
           ) : category === null ? (
             <>
-              {featured.length > 0 && dishGrid("featured", featured, true)}
+              {featured.length > 0 && dishGrid("featured", featured)}
               {sections.map((section) => (
                 <section className="food-section" key={section.id}>
                   <h2>{section.name}</h2>
