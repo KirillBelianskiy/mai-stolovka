@@ -27,8 +27,9 @@ operator's staging environment or secret store.
    direct checkout. Existing eligible PayMaster receipts still settle against their original
    invoices even though new PayMaster checkout approvals are disabled in Order Service.
 
-The Mini App uses the embedded YooKassa form restricted to `bank_card` to avoid extra payment
-options that a hosted form may show. Conditional saving happens in the YooKassa form. The app
+The Mini App uses YooKassa's standard embedded form. In TEST, the form can display a YooMoney
+option alongside the bank card option. Order Service accepts only verified bank card payments.
+Conditional saving happens in the YooKassa form. The app
 holds stock and booking capacity for up to five minutes, capped at booking start. If a verified
 charge arrives after the hold expires or is released, it queues a full refund and leaves Kitchen
 without an order for that attempt. Free orders skip the provider and keep the existing unpaid
@@ -50,7 +51,7 @@ Record the branch commit, platform and Telegram client version, and sanitized re
 
 - On Telegram iOS and Android, open checkout with a new test account. Verify a safe-area-aware
   footer and a selector containing only «Новая карта». Open the YooKassa form and confirm it
-  offers card entry only, including after any validation failure.
+  offers bank card entry, including after any validation failure.
 - Pay with saving declined. Check that the paid order appears once in Kitchen and that the
   card list stays empty. Repeat with explicit saving and check that only the correct mask and
   scheme appear after reopening the Mini App.
