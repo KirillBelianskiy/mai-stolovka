@@ -158,7 +158,7 @@ function CheckoutSession({
 
   useEffect(() => {
     if (!active || !payment || lock.current || handledCheckout.current === payment.id) return;
-    if (!["paid", "canceled", "expired", "refunded", "refund_failed"].includes(payment.state)) return;
+    if (payment.state === "pending") return;
     handledCheckout.current = payment.id;
     setShowWidget(false);
     setCurrentCheckout(null);
@@ -178,9 +178,14 @@ function CheckoutSession({
       if (intent && paymentKey) onComplete(intent);
       onOrder(payment.order_id, true);
     } else {
-      const statusText: Record<string, string> = {
+      setTime("");
+      setStayMinutes(null);
+      const statusText: Partial<Record<DirectCheckout["state"], string>> = {
         canceled: "Оплата отменена или отклонена. Можно попробовать снова.",
         expired: "Время брони истекло. Выберите время и повторите оплату.",
+        abandoned: "Бронь снята. Можно оформить новый заказ. Если прежняя оплата прошла, оформим возврат.",
+        review: "Проверяем прежнюю оплату. Можно оформить новый заказ.",
+        refund_pending: "Возврат по прежней оплате в обработке. Можно оформить новый заказ.",
         refunded: "Заказ не создан. Оплата возвращена.",
         refund_failed: "Возврат требует проверки. Обратитесь в поддержку.",
       };
@@ -432,10 +437,8 @@ function CheckoutSession({
           </div>
         ) : paymentOpen ? (
           <section className="checkout-warning" role="status">
-            <h2>{payment.state === "refund_pending" ? "Возвращаем оплату" : "Проверяем оплату"}</h2>
+            <h2>Проверяем оплату</h2>
             <p>{money(payment.amount)}</p>
-            {payment.state === "review" && <p>Проверяем результат списания. Если статус не изменится, обратитесь в поддержку.</p>}
-            {payment.state === "abandoned" && <p>Бронь снята. Если списание уже прошло, оформим возврат.</p>}
             {payment.state === "pending" && <p>Бронь до {moscowTime(payment.expires_at)} МСК.</p>}
             {payment.confirmation_token && (
               <button className="primary-button" disabled={busy} onClick={() => setShowWidget(true)}>

@@ -208,14 +208,19 @@ def test_late_charge_after_abandonment_refunds_and_releases_capacity(
 ) -> None:
     client, provider, dish = checkout_client
     private, _ = auth_keys
-    customer, second = auth(private), auth(private)
+    customer = auth(private)
     booking = slot(client, private)
     attempt = start(client, customer, booking, dish, str(uuid4())).json()
+    blocked = start(client, customer, booking, dish, str(uuid4()))
+    assert blocked.json()["detail"]["code"] == "PAYMENT_IN_PROGRESS"
     after_cancel = client.delete("/checkout/" + attempt["id"], headers=customer)
     assert after_cancel.json()["state"] == "abandoned"
-    other = start(client, second, booking, dish, str(uuid4()))
+    assert client.get("/checkout/active", headers=customer).json() is None
+    other = start(client, customer, booking, dish, str(uuid4()))
     assert other.status_code == 201, other.text
     signal(client, provider.pay(attempt["id"], save=False))
+    signal(client, provider.pay(attempt["id"], save=False))
+    assert client.get("/checkout/active", headers=customer).json()["id"] == other.json()["id"]
     result = client.get("/checkout/" + attempt["id"], headers=customer).json()
     assert result["state"] == "refund_pending" and result["order_id"] is None
     assert client.portal is not None
@@ -296,6 +301,9 @@ def test_lost_create_ack_reconciles_without_resubmitting_after_hold_release(
     attempt = start(client, customer, slot(client, private), dish, str(uuid4())).json()
     assert attempt["confirmation_token"] is None
     assert client.delete("/checkout/" + attempt["id"], headers=customer).json()["state"] == "review"
+    assert client.get("/checkout/active", headers=customer).json() is None
+    replacement = start(client, customer, slot(client, private), dish, str(uuid4()))
+    assert replacement.status_code == 201, replacement.text
     provider.pay(attempt["id"], save=False)
     assert client.portal is not None
     for _ in range(2):
@@ -309,7 +317,7 @@ def test_lost_create_ack_reconciles_without_resubmitting_after_hold_release(
     final = client.get("/checkout/" + attempt["id"], headers=customer).json()
     assert final["state"] == "refunded"
     assert final["order_id"] is None
-    assert provider.create_count == 1
+    assert provider.create_count == 2
     assert len(provider.refunds) == 1
 
 
@@ -328,9 +336,10 @@ def test_flexible_hold_blocks_capacity_and_expiry_releases_managed_stock(
     )
     other_item = uuid4()
     client.app.state.menu.dishes[other_item] = DishSnapshot(other_item, "Salad", 12000)
+    customer = auth(private)
     first = client.post(
         "/checkout",
-        headers={**auth(private), "Idempotency-Key": str(uuid4())},
+        headers={**customer, "Idempotency-Key": str(uuid4())},
         json={"order": order},
     )
     assert first.status_code == 201, first.text
@@ -364,9 +373,13 @@ def test_flexible_hold_blocks_capacity_and_expiry_releases_managed_stock(
         client.app.state.yookassa,
         checkout_id,
     )
+    assert (
+        client.get("/checkout/" + str(checkout_id), headers=customer).json()["state"] == "abandoned"
+    )
+    assert client.get("/checkout/active", headers=customer).json() is None
     unblocked = client.post(
         "/checkout",
-        headers={**auth(private), "Idempotency-Key": str(uuid4())},
+        headers={**customer, "Idempotency-Key": str(uuid4())},
         json={"order": order},
     )
     assert unblocked.status_code == 201, unblocked.text

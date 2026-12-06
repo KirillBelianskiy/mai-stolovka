@@ -9,7 +9,6 @@ from sqlalchemy import select
 from order_service.api.dependencies import Session
 from order_service.api.orders import Client
 from order_service.application.checkout import (
-    TERMINAL_STATES,
     advance,
     apply_payment,
     owned_card,
@@ -155,11 +154,8 @@ async def active_checkout(response: Response, client: Client, db: Session) -> Ch
     no_cache(response)
     intent = await db.scalar(
         select(CheckoutIntent)
-        .where(
-            CheckoutIntent.user_id == client.sub,
-            CheckoutIntent.state.not_in(TERMINAL_STATES),
-        )
-        .order_by((CheckoutIntent.state == "refund_pending"), CheckoutIntent.created_at.desc())
+        .filter_by(user_id=client.sub, state="pending", released_at=None)
+        .order_by(CheckoutIntent.created_at.desc())
         .limit(1)
     )
     return view(intent) if intent else None

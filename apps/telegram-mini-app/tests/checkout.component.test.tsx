@@ -6,6 +6,7 @@ import { useState } from "react";
 import { NewCardSheet } from "@/components/card-checkout";
 import { CheckoutPanel, OrderPanel } from "@/components/order-workspace";
 import type { MenuItem } from "@/lib/menu";
+import type { DirectCheckout } from "@/lib/orders";
 import {
   JOURNAL_KEY,
   createIntent,
@@ -43,7 +44,8 @@ let client: QueryClient,
   walletEnabled: boolean,
   methodsFail: boolean,
   direct: boolean,
-  directState: "pending" | "paid",
+  directState: DirectCheckout["state"],
+  directId: string,
   directKey: string | null,
   cards: { id: string; last4: string; scheme: string | null }[],
   hold: ((value: Response) => void) | undefined;
@@ -113,6 +115,7 @@ beforeEach(() => {
   methodsFail = false;
   direct = false;
   directState = "pending";
+  directId = slot;
   directKey = null;
   cards = [];
   orders = {};
@@ -137,19 +140,26 @@ beforeEach(() => {
         return new Response(null, { status: 204 });
       }
       const result = () => ({
-        id: slot, state: directState, amount: 14500,
+        id: directId, state: directState, amount: 14500,
         expires_at: "2099-11-04T08:05:00Z", confirmation_token: null,
         order_id: directState === "paid" ? accountB : null,
       });
-      if (path === "/api/v1/orders/checkout/active" || path.startsWith("/api/v1/orders/checkout/request/"))
-        return Response.json(directKey ? result() : null);
+      if (path === "/api/v1/orders/checkout/active")
+        return Response.json(directKey && directState === "pending" ? result() : null);
+      if (path.startsWith("/api/v1/orders/checkout/request/"))
+        return Response.json(directKey === path.split("/").at(-1) ? result() : null);
       if (path === "/api/v1/orders/checkout" && method === "POST") {
-        directKey = (options.headers as Record<string, string>)["Idempotency-Key"];
+        const key = (options.headers as Record<string, string>)["Idempotency-Key"];
+        if (directKey !== key) {
+          directId = crypto.randomUUID();
+          directState = "pending";
+        }
+        directKey = key;
         postCalls.push({ key: directKey, body: String(options.body) });
         orders[accountB] = { ...fixture(JSON.parse(String(options.body)).order, token), id: accountB, payment_status: "PAID" };
         return Response.json(result(), { status: 201 });
       }
-      if (path === "/api/v1/orders/checkout/" + slot) return Response.json(result());
+      if (path === "/api/v1/orders/checkout/" + directId) return Response.json(result());
       if (path.startsWith("/api/v1/orders/availability?")) {
         const q = new URL(path, "http://localhost").searchParams;
         const date = q.get("date")!, type = q.get("fulfillment_type")!;
@@ -564,6 +574,35 @@ test("saved-card checkout shows masked cards and waits for server settlement", a
   await within(ticket).findByText("Оплачено картой");
   expect(complete).toHaveBeenCalledTimes(1);
 });
+
+test.each(["abandoned", "review", "refund_pending"] as const)(
+  "reopening a released checkout (%s) preserves the cart and allows a new payment",
+  async (releasedState) => {
+    direct = true;
+    directState = releasedState;
+    const previous = {
+      ...createIntent(accountA, [{ id: dish, quantity: 1 }], {
+        fulfillment_type: "TAKEAWAY", start_time: "2099-11-04T09:00:00Z", duration_minutes: null,
+      }, 14500),
+      saved_card_id: null,
+    };
+    directKey = previous.key;
+    persistIntent(sessionStorage, previous);
+
+    render(<Harness />);
+    await screen.findByText(/можно оформить новый заказ/i);
+    expect(readIntent(sessionStorage)).toBeNull();
+    expect(complete).not.toHaveBeenCalled();
+    await selectSlot();
+    const pay = screen.getByRole<HTMLButtonElement>("button", { name: "Оплатить" });
+    await waitFor(() => expect(pay.disabled).toBe(false));
+    await userEvent.click(pay);
+    await screen.findByRole("heading", { name: "Проверяем оплату" });
+    expect(postCalls).toHaveLength(1);
+    expect(postCalls[0].key).not.toBe(previous.key);
+    expect(JSON.parse(postCalls[0].body).order.items).toEqual([{ menu_item_id: dish, quantity: 1 }]);
+  },
+);
 
 test("new-card checkout uses the provider's default payment methods", async () => {
   const renderWidget = vi.fn().mockResolvedValue(undefined);
