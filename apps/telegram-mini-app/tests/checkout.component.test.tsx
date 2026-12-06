@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { useState } from "react";
+import { NewCardSheet } from "@/components/card-checkout";
 import { CheckoutPanel, OrderPanel } from "@/components/order-workspace";
 import type { MenuItem } from "@/lib/menu";
 import {
@@ -562,6 +563,22 @@ test("saved-card checkout shows masked cards and waits for server settlement", a
   const ticket = await screen.findByRole("article", { name: "Талон заказа" });
   await within(ticket).findByText("Оплачено картой");
   expect(complete).toHaveBeenCalledTimes(1);
+});
+
+test("new-card checkout uses the provider's default payment methods", async () => {
+  const renderWidget = vi.fn().mockResolvedValue(undefined);
+  const createWidget = vi.fn(function () {
+    return { on: vi.fn(), render: renderWidget, destroy: vi.fn() };
+  });
+  vi.stubGlobal("YooMoneyCheckoutWidget", createWidget);
+
+  render(<NewCardSheet token="test-widget-token" onDismiss={vi.fn()} />);
+
+  await waitFor(() => expect(renderWidget).toHaveBeenCalledWith("yookassa-checkout-form"));
+  expect(createWidget).toHaveBeenCalledWith({
+    confirmation_token: "test-widget-token",
+    error_callback: expect.any(Function),
+  });
 });
 
 test("removing the selected card falls back to new card", async () => {
