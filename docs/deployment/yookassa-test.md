@@ -58,8 +58,9 @@ Record the branch commit, platform and Telegram client version, and sanitized re
 - Pay for a new order with the saved card. Remove the card, reopen checkout, and check that it
   stays removed. Verify that a different test account never sees that card.
 - Exercise declined payment, returning before paying, cancellation, pending refresh, and
-  retry. Confirm a late successful charge for an expired hold shows a refund and never creates
-  a staff order. Cancel an eligible paid order and verify one confirmed refund in the TEST shop.
+  retry. After canceling or leaving a hold to expire, reopen checkout in the same account and
+  place a new order with the same cart. Confirm late payment for the released hold is refunded
+  in the TEST shop and creates no staff order. Cancel an eligible paid order and verify its refund.
 - Compare YooKassa payment and refund statuses with the app. Remove card details, credentials,
   confirmation tokens, and raw payloads from evidence.
 

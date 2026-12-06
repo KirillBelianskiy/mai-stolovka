@@ -145,11 +145,7 @@ async def reserve(
             return validate_replay(existing, digest)
         active = await db.scalar(
             select(CheckoutIntent.id)
-            .where(
-                CheckoutIntent.user_id == user_id,
-                CheckoutIntent.state.not_in(TERMINAL_STATES),
-                CheckoutIntent.state != "refund_pending",
-            )
+            .filter_by(user_id=user_id, state="pending", released_at=None)
             .limit(1)
         )
         if active is not None:
