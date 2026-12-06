@@ -92,7 +92,6 @@ type Widget = {
 };
 type WidgetConstructor = new (options: {
   confirmation_token: string;
-  customization: { payment_methods: ["bank_card"] };
   error_callback: () => void;
 }) => Widget;
 
@@ -134,7 +133,6 @@ export function NewCardSheet({ token, onDismiss }: {
       if (removed) return;
       widget = new CheckoutWidget({
         confirmation_token: token,
-        customization: { payment_methods: ["bank_card"] },
         error_callback: fail,
       });
       widget.on("complete", () => { if (!removed) dismiss.current(); });
