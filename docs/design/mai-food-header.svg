@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 226" role="img" aria-labelledby="title">
+  <title id="title">MAI Food · Campus preorders</title>
+  <defs>
+    <linearGradient id="sky"><stop stop-color="#0b162d"/><stop offset="1" stop-color="#143a99"/></linearGradient>
+  </defs>
+  <rect width="1100" height="226" rx="26" fill="url(#sky)"/>
+  <g fill="none" stroke="#709aff" stroke-width="1.5" opacity=".45">
+    <circle cx="912" cy="117" r="85"/><circle cx="912" cy="117" r="135"/><circle cx="912" cy="117" r="185"/>
+    <path d="M629 226L1100 23M794 226L1100 94"/>
+  </g>
+  <circle cx="912" cy="117" r="61" fill="#2055ef"/>
+  <circle cx="1047" cy="117" r="7" fill="#9ffae1"/>
+  <circle cx="727" cy="117" r="4" fill="white"/>
+  <g transform="translate(848 53)">
+  <g fill="none" stroke="#F2F5FA" stroke-width="7">
+    <path d="M22 61a42 42 0 0 1 84 0M22 71a43 43 0 0 0 84 0"/>
+  </g>
+  <path fill="#F2F5FA" d="M6 65l45 1 13-16-7-2 7-1 4-7-1 7 8-1-8 4-9 16 63-1v3l-67 4-7 6c-3 2-5 0-3-3l3-4-41-3z"/>
+</g>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="58" y="61" font-size="17" letter-spacing="4" fill="#9ffae1" font-weight="bold">CAMPUS PREORDERS</text>
+    <text x="54" y="143" font-size="82" font-weight="bold" letter-spacing="-3" fill="white">MAI Food</text>
+    <text x="58" y="188" font-size="24" fill="#d0dfff">Order lunch before the break.</text>
+  </g>
+</svg>

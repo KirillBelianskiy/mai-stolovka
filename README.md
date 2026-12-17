@@ -1,42 +1,59 @@
-# MAI Food
+<h1 align="center"><img src="docs/design/mai-food-header.svg" width="100%" alt="MAI Food — Order lunch before the break."></h1>
 
-MAI Food is a cafeteria preorder MVP with a Russian Telegram Mini App and staff Kitchen app.
-Five independent services provide Telegram login and browser sessions, menu management,
-capacity-controlled booking, an optional demo wallet, staff preparation and issuance, durable
-READY notifications, and authenticated Kitchen WebSocket hints. REST remains authoritative.
-Caddy serves both static exports and proxies the same-origin APIs.
+<p align="center">
+  <a href="https://github.com/KirillBelianskiy/mai-stolovka/actions/workflows/checks.yml"><img alt="Checks on main" src="https://github.com/KirillBelianskiy/mai-stolovka/actions/workflows/checks.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/KirillBelianskiy/mai-stolovka/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/KirillBelianskiy/mai-stolovka?color=2055ef"></a>
+  <a href="https://t.me/mai_stolovka_bot"><img alt="Open Telegram bot" src="https://img.shields.io/badge/Telegram-Mini_App-168acd?logo=telegram&amp;logoColor=white"></a>
+</p>
 
-For the final GitHub release gate, see [Caddy release verification](docs/verification-caddy-release.md).
-For VM deployment, use [the Yandex runbook](docs/deployment/yandex-cloud.md). Public DNS,
-certificates, live Telegram rollout, and pilot operations are separate deployment steps.
-The stage documents retain historical implementation evidence.
+<p align="center">
+  <a href="#run-the-local-stack"><b>Run locally</b></a> ·
+  <a href="docs/stages/stage-5-ui-completeness.md#reproduce">Try the demo</a> ·
+  <a href="MAI-Food-Final.pptx">Project slides</a> ·
+  <a href="docs/architecture/overview.md">Architecture</a> ·
+  <a href="docs/deployment/yandex-cloud.md">Deployment</a>
+</p>
+
+Students use the Russian-language **Telegram Mini App** to choose dishes and a pickup time.
+Cafeteria staff use the **Kitchen app** to manage the menu, set capacity and prepare orders
+in pickup order. Both apps show the same order as it moves through the kitchen.
+
+| <img src="apps/telegram-mini-app/public/design/mai-eda/order-pending.webp" alt="Order received" width="260"> | <img src="apps/telegram-mini-app/public/design/mai-eda/order-preparing.webp" alt="Meal in preparation" width="260"> | <img src="apps/telegram-mini-app/public/design/mai-eda/order-ready.webp" alt="Meal ready for pickup" width="260"> |
+| :--- | :--- | :--- |
+| **01 · Order** | **02 · Prepare** | **03 · Pick up** |
+| Choose a meal, dine in or take away, and book an available time. | Staff accept the order and update its status as they cook. | Students check the status in Telegram. Staff mark the order as collected. |
+
+> **Final project MVP.** The team tested the ordering flow internally. Checkout uses test payments.
+> See the [YooKassa test guide](docs/deployment/yookassa-test.md) for staging configuration.
+
+## Start here
+
+| Goal | Guide |
+| --- | --- |
+| Explore both apps with sample dishes and staff accounts | [Seeded demo](docs/stages/stage-5-ui-completeness.md#reproduce) · ports 8180 and 8181 |
+| Start with your own local data | [Prerequisites](#prerequisites) and [Compose setup](#run-the-local-stack) · ports 8080 and 8081 |
+| Work on the code | [Backend](#backend-development-and-checks) · [Frontend](#frontend-development-and-checks) · [Contracts and CI](#contract-checks-and-ci) |
+| Check a deployment | [Release checks](docs/verification-caddy-release.md) · [Pilot readiness](docs/deployment/operations/readiness-runbook.md) · [Troubleshooting](#troubleshooting-and-next-work) |
 
 ## Project layout
 
-```text
-apps/{telegram-mini-app,kitchen-app}     Independent static Next.js applications
-services/{user,menu}-service             Authentication/profile and menu APIs
-services/order-service                  Transactional orders, slots, and persisted Outbox
-services/{notification,websocket}-service  Durable delivery and authenticated staff hints
-packages/contracts                     Language-neutral event schemas and examples
-infra/{postgres,caddy}                 Local provisioning and reverse proxy configuration
-docs/architecture                      Boundaries, consistency design, open decisions
-tests/{contracts,smoke}                 Schema checks and running-stack integration checks
-.github/workflows                      Python, frontend, build, and integration gates
-skills/                                Existing generator; separate ignored Git repository
-```
+Caddy serves two static Next.js apps and forwards same-origin API calls to five Python services.
+The Order service records each change and its outgoing events in one PostgreSQL transaction.
+Kafka carries events to workers. An authenticated WebSocket tells the Kitchen app when to refresh
+the queue. The app reads the current order from the REST API.
 
-Start with [architecture overview](docs/architecture/overview.md),
-[data ownership](docs/architecture/data-ownership.md),
-[order lifecycle](docs/architecture/order-lifecycle.md),
-[events](docs/architecture/events.md), and
-[open decisions](docs/architecture/open-questions.md).
-See [Caddy release verification](docs/verification-caddy-release.md) for current gates,
-[Stage 3 verification](docs/verification-stage3.md),
-[Stage 2 verification](docs/verification-stage2.md) and
-[Stage 1 evidence](docs/verification.md) for the historical bootstrap.
+| Directory | Responsibility |
+| --- | --- |
+| [Mini App](apps/telegram-mini-app) · [Kitchen](apps/kitchen-app) | Customer and staff interfaces |
+| [User](services/user-service) · [Menu](services/menu-service) | Telegram login, browser sessions, profiles and menu availability |
+| [Order](services/order-service) | Booking capacity, orders, demo wallet and transactional outbox |
+| [Notification](services/notification-service) · [WebSocket](services/websocket-service) | Telegram pickup notifications and staff queue updates |
+| [Contracts](packages/contracts) · [Tests](tests) | Event schemas, examples and integration checks |
+| [Infrastructure](infra) · [Workflows](.github/workflows) | Database provisioning, Caddy, CI and release builds |
 
-For the VM, see [production deployment on Yandex Cloud](docs/deployment/yandex-cloud.md).
+**Design docs** · [Data ownership](docs/architecture/data-ownership.md) · [Order lifecycle](docs/architecture/order-lifecycle.md) · [Events](docs/architecture/events.md) · [Open decisions](docs/architecture/open-questions.md)
+
+**Implementation history** · [Stage 1](docs/verification.md) · [Stage 2](docs/verification-stage2.md) · [Stage 3](docs/verification-stage3.md)
 
 ## Prerequisites
 
@@ -54,7 +71,9 @@ For a pre-populated, isolated demonstration with synthetic Telegram sign-in, six
 dishes and staff accounts, follow the [UI demo launch guide](docs/stages/stage-5-ui-completeness.md#reproduce).
 It uses ports 8180/8181 and a dedicated Compose project. The lower-level setup below uses 8080/8081.
 
-From the repository root:
+### 1. Start the services and apply migrations
+
+Run these commands from the repository root.
 
 ```sh
 python3 infra/create-local-env.py
@@ -74,6 +93,8 @@ embeds service credentials in database URLs. `.env.example` contains no credenti
 `.env`, render the full resolved Compose configuration into public logs, or reuse local credentials
 for deployment.
 
+### 2. Open the apps and check readiness
+
 - Mini App: <http://localhost:8080>
 - Kitchen App: <http://localhost:8081>
 - Sample liveness: <http://localhost:8080/health/user/live>
@@ -86,6 +107,8 @@ architecture overview. Kitchen WebSocket connections require an allowed Origin a
 in the first message. PostgreSQL-backed readiness uses bounded database queries. With Kafka
 hints enabled, WebSocket readiness also requires its consumer assignment; an HTTP 200 alone
 does not prove notification delivery.
+
+### 3. Run the smoke tests and stop the stack
 
 ```sh
 docker compose ps
@@ -185,13 +208,24 @@ uv run --frozen python -m unittest discover -s tests/contracts -v
 
 GitHub Actions runs independent Python service checks/builds, TypeScript/static builds, contract
 validation, and a disposable Compose integration job. CI generates its own temporary credentials
-and needs no Telegram token or deployment secret. Workflows do not deploy or publish anything.
+and needs no Telegram token or deployment secret.
+## Release containers
 
-The product repository is [KirillBelianskiy/mai-stolovka](https://github.com/KirillBelianskiy/mai-stolovka).
-The initial snapshot includes the completed Stages 1–3. Use focused feature branches and review
-changes before merging future work. The generator under `skills/` keeps its independent history
-and is ignored by the product repository. Do not add it as an
-accidental embedded repository or copy its private caches into product commits.
+Stable GitHub releases publish Linux AMD64 images to [GitHub Packages](https://github.com/users/KirillBelianskiy/packages?repo_name=mai-stolovka).
+Each image carries the release tag and source commit. The workflow does not deploy the application.
+
+```sh
+docker pull ghcr.io/kirillbelianskiy/mai-stolovka/telegram-mini-app:v1.0.0
+docker pull ghcr.io/kirillbelianskiy/mai-stolovka/kitchen-app:v1.0.0
+```
+
+The same registry path also contains `user-service`, `menu-service`, `order-service`,
+`notification-service`, `websocket-service` and `proxy`. Private packages require read access.
+Use the [local stack](#run-the-local-stack) for a complete environment with databases and routing.
+
+## Project tooling
+
+Keep the local skills generator and its private caches outside product commits.
 
 The separate [MAI Food project skill](https://github.com/Bobr2610/mai-food-codex-skill) is generated
 from [Codex Skill Forge](https://github.com/Bobr2610/codex-skill-forge). Its local checkout is the
